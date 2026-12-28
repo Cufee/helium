@@ -63,6 +63,7 @@ jobs:
           base=$(git ls-tree HEAD helium-chromium | awk '{print $3}')
           test "$base" = "$(jq -er '.helium.commit' helium-chromium/.github/helium.lock.json)"
           cp "helium-chromium/.github/scripts/build-sidebar-$OS.sh" build-sidebar.sh
+          cp helium-chromium/.github/scripts/configure-sccache.py .
           if [[ $GITHUB_JOB == warm_base ]]; then
             git -C helium-chromium fetch --depth=1 --no-tags https://github.com/imputnet/helium.git "$base"
             git -C helium-chromium checkout --detach "$base"

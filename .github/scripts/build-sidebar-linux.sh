@@ -5,7 +5,7 @@ set -euo pipefail
 source scripts/shared.sh
 setup_environment
 sccache --start-server
-trap 'sccache --show-stats' EXIT
+trap 'sccache --show-stats --stats-format=json' EXIT
 mkdir -p output
 if [[ -f checkpoint/src.tar.zst ]]; then
   zstd -dc checkpoint/src.tar.zst | tar -xf - -C build
@@ -20,7 +20,7 @@ else
   helium_version
   helium_resources
   write_gn_args
-  sed -i 's/^symbol_level=.*/symbol_level=0/' "$_out_dir/args.gn"
+  python3 "$(dirname "$0")/configure-sccache.py" "$_src_dir"
   (gn_gen)
 fi
 

@@ -5,7 +5,7 @@ set -euo pipefail
 arch=$1
 source devutils/shared.sh
 sccache --start-server
-trap 'sccache --show-stats' EXIT
+trap 'sccache --show-stats --stats-format=json' EXIT
 mkdir -p output
 if [[ -f checkpoint/src.tar.zst ]]; then
   mkdir -p build
@@ -16,7 +16,7 @@ else
   rm -rf build/download_cache
   write_gn_args "$arch" ci
   echo 'cc_wrapper="sccache"' >> "$_out_dir/args.gn"
-  sed -i '' 's/^symbol_level=.*/symbol_level=0/' "$_out_dir/args.gn"
+  python3 "$(dirname "$0")/configure-sccache.py" "$_src_dir"
   (gn_gen)
 fi
 
