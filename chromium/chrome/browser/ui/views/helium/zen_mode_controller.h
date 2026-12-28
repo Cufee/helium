@@ -41,9 +41,7 @@ class ZenModeController : public ui::EventObserver,
   bool IsSideChromePinned() const;
   bool IsTopChromePinned() const;
 
-  // In ordinary browsing this is a per-window choice. In Zen mode the
-  // existing sidebar pin preference remains authoritative.
-  void OnToolbarHostChanged();
+  // Toggles the side chrome (VTS) visibility in zen mode.
   void ToggleSideChrome();
   void ToggleTopChrome();
 
@@ -69,16 +67,9 @@ class ZenModeController : public ui::EventObserver,
   void OnFullscreenStateChanged();
   void UpdateState();
   void UpdateTabStripCollapse();
-  bool TakeUncollapsedTabStripOwnership();
-  void RestoreUncollapsedTabStripOwnership();
   void UpdateCollapseButtonVisibility();
   void UpdateRevealFromCursor();
   void RevealTopChromeImmediately();
-  void RevealSideChromeImmediately();
-
-  base::OneShotTimer* cursor_exit_timer_for_testing() {
-    return &cursor_exit_timer_;
-  }
 
  private:
   // ui::EventObserver:
@@ -92,14 +83,10 @@ class ZenModeController : public ui::EventObserver,
   void AppMenuShown() override;
   void AppMenuClosed() override;
 
-  bool IsFullscreenCompatible() const;
-  bool UsesRevealAnimations() const;
-  void HideSidebarImmediately();
   void OnSideChromePinnedPrefChanged();
   void OnTopChromePinnedPrefChanged();
   void UpdatePinnedChromeLayout();
   void UpdateTopChromeLayout();
-  void UpdateCaptionButtons();
   void UpdateEventMonitor(bool enabled);
   void StartCollapseTimer(base::TimeDelta delay);
   bool IsLeavingSideGap(const gfx::Point& previous_point,
@@ -112,9 +99,6 @@ class ZenModeController : public ui::EventObserver,
   bool IsPointInTopChromeBounds(const gfx::Point& point) const;
   bool IsPointInSideChromeBounds(const gfx::Point& point) const;
   bool HasOpenBubbleFromTopContainer() const;
-  bool HasOpenBubbleFromSideChrome() const;
-  bool IsOmniboxFocusedOrPopupOpen() const;
-  bool ShouldKeepSideChromeRevealed() const;
   bool GetCursorLocationInBrowserView(gfx::Point* cursor_location) const;
 
   const raw_ref<BrowserView> view_;
@@ -129,10 +113,7 @@ class ZenModeController : public ui::EventObserver,
   gfx::SlideAnimation side_chrome_animation_;
   base::OneShotTimer cursor_exit_timer_;
   std::optional<gfx::Point> last_cursor_;
-  // Animation and event monitoring are shared with the sidebar toggle.
   bool enabled_ = false;
-  bool zen_mode_enabled_ = false;
-  bool sidebar_auto_hide_ = false;
   bool reveal_paused_ = false;
 };
 

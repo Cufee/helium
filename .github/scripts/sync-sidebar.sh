@@ -33,7 +33,7 @@ git show "$base:patches/series" > "$work/upstream"
 lines=$(wc -l < "$work/upstream")
 head -n "$lines" patches/series | cmp - "$work/upstream"
 tail -n "+$((lines + 1))" patches/series > "$work/sidebar"
-grep -Fxq helium/ui/layout/sidebar-pins.patch "$work/sidebar"
+grep -Fxq helium/ui/layout/sidebar-tabs.patch "$work/sidebar"
 grep -Fxq '<!-- Upstream Helium README -->' README.md
 sed '/^<!-- Upstream Helium README -->$/q' README.md > "$work/header"
 

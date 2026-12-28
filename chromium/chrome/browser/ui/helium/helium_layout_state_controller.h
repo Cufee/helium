@@ -40,7 +40,6 @@ class HeliumLayoutStateController {
   bool IsVerticalLayout() const;
   bool IsDynamicLayout() const;
   bool IsZenModeEnabled() const;
-  bool IsSidebarToolbarEnabled() const;
 
   void SetBrowserLayout(HeliumLayoutType layout);
   HeliumLayoutType GetBrowserLayout() const;

@@ -1921,54 +1921,6 @@
     "message": "Helium cannot be set as default, because no <ph name=\"DESKTOP_FILENAME\">$1<ex>helium.desktop</ex></ph> file was found in any of: ~/.local/share/applications, /usr/share/applications, /usr/local/share/applications."
   },
   {
-    "name": "IDS_HELIUM_HIDE_SIDEBAR",
-    "source": "chrome/app/generated_resources.grd",
-    "context": "Tooltip and accessible name of the button that hides the vertical sidebar and its toolbar.",
-    "message": "Hide sidebar"
-  },
-  {
-    "name": "IDS_HELIUM_PIN_SIDEBAR",
-    "source": "chrome/app/generated_resources.grd",
-    "context": "Tooltip and accessible name of the button that keeps the floating sidebar visible.",
-    "message": "Pin sidebar"
-  },
-  {
-    "name": "IDS_HELIUM_SIDEBAR_TABS_HEADING",
-    "source": "chrome/app/generated_resources.grd",
-    "context": "Heading label above the regular tabs list in the vertical sidebar.",
-    "message": "Tabs"
-  },
-  {
-    "name": "IDS_SETTINGS_SIDEBAR_TOOLBAR",
-    "source": "chrome/app/settings_strings.grdp",
-    "context": "Label for the toggle that hides the top toolbar in the vertical layout.",
-    "message": "Hide top toolbar"
-  },
-  {
-    "name": "IDS_SETTINGS_SIDEBAR_TOOLBAR_DESCRIPTION",
-    "source": "chrome/app/settings_strings.grdp",
-    "context": "Explains where the toolbar moves and how the top edge behaves.",
-    "message": "Move the address bar and pinned extensions to the sidebar. Hovering at the top won’t bring the toolbar back."
-  },
-  {
-    "name": "IDS_HELIUM_SIDEBAR_PINNED_HEADING",
-    "source": "chrome/app/generated_resources.grd",
-    "context": "Heading above the list of pinned tabs in the vertical sidebar.",
-    "message": "Pinned"
-  },
-  {
-    "name": "IDS_HELIUM_SIDEBAR_ALL_TABS",
-    "source": "chrome/app/generated_resources.grd",
-    "context": "Sidebar button that leaves the current workspace and shows all tabs.",
-    "message": "All tabs"
-  },
-  {
-    "name": "IDS_HELIUM_SIDEBAR_NEW_WORKSPACE",
-    "source": "chrome/app/generated_resources.grd",
-    "context": "Sidebar button that creates a tab group and switches to it.",
-    "message": "New workspace"
-  },
-  {
     "name": "IDS_CXMENU_NO_CONTAINER",
     "source": "brave/app/containers_strings.grdp",
     "context": "The label of the 'No container' context menu item, indicating that the tab is not in any container",
