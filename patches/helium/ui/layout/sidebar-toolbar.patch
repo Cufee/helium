@@ -340,7 +340,15 @@
                      : browser_view->IsToolbarVisible()) &&
 --- a/chrome/browser/ui/views/frame/browser_frame_view_win.cc
 +++ b/chrome/browser/ui/views/frame/browser_frame_view_win.cc
-@@ -408,10 +408,8 @@ void BrowserFrameViewWin::UpdateWindowTi
+@@ -46,6 +46,7 @@
+ #include "ui/base/ui_base_features.h"
+ #include "ui/base/win/hwnd_metrics.h"
+ #include "ui/color/color_provider_key.h"
++#include "ui/compositor/layer.h"
+ #include "ui/display/win/dpi.h"
+ #include "ui/display/win/screen_win.h"
+ #include "ui/gfx/canvas.h"
+@@ -408,10 +409,18 @@ void BrowserFrameViewWin::UpdateWindowTi
    }
  }
  
@@ -350,9 +358,30 @@
 -      GetBrowserView()->zen_mode().GetTopChromeRevealRatio() > 0.0f);
 +void BrowserFrameViewWin::SetCaptionButtonsOpacity(float opacity) {
 +  caption_button_container_->SetCaptionButtonsCanProcessEvents(opacity > 0.0f);
++
++  // Show the buttons above the sidebar, which paints to a layer.
++  if (GetBrowserView()->IsToolbarInSidebar() &&
++      !caption_button_container_->layer()) {
++    caption_button_container_->SetPaintToLayer();
++    caption_button_container_->layer()->SetFillsBoundsOpaquely(false);
++  }
++  if (caption_button_container_->layer()) {
++    caption_button_container_->layer()->SetOpacity(opacity);
++  }
  }
  
  void BrowserFrameViewWin::ResetWindowControls() {
+@@ -578,8 +587,8 @@ int BrowserFrameViewWin::GetFrameHeight(
+            GetLayoutConstant(LayoutConstant::kTabstripToolbarOverlap);
+   }
+   if (GetBrowserView()->ShouldDrawVerticalTabStrip() &&
+-      GetBrowserView()->toolbar()) {
+-    return GetBrowserView()->toolbar()->GetPreferredSize().height();
++      info.toolbar_preferred_height) {
++    return info.toolbar_preferred_height;
+   }
+   return IsMaximized() ? TitlebarMaximizedVisualHeight()
+                        : TitlebarHeight(false);
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -1379,6 +1379,12 @@ ClientFrameElementInfo BrowserView::GetF
@@ -593,6 +622,16 @@
    }
  
    // Clamp the margins visually by overlapping toolbar and the tab strip
+@@ -1709,7 +1741,8 @@ gfx::Rect BrowserViewTabbedLayoutImpl::C
+   }
+ 
+   // Lay out the bookmarks bar if one is present.
+-  const bool bookmarks_visible = delegate().IsBookmarkBarVisible();
++  const bool bookmarks_visible =
++      delegate().IsBookmarkBarVisible() && !IsToolbarInSidebar();
+   if (IsParentedTo(views().bookmark_bar, views().top_container)) {
+     const gfx::Rect bookmarks_bounds(
+         params.visual_client_area.x(), params.visual_client_area.y(),
 --- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.h
 +++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.h
 @@ -90,6 +90,7 @@ class BrowserViewTabbedLayoutImpl : publ
@@ -613,7 +652,7 @@
  #include "chrome/browser/ui/web_applications/app_browser_controller.h"
  #include "chrome/grit/generated_resources.h"
  #include "components/tabs/public/tab_group.h"
-@@ -310,7 +311,10 @@ bool VerticalTabStripRegionView::IsPosit
+@@ -329,7 +330,10 @@ bool VerticalTabStripRegionView::IsPosit
      if (child == content_area_view_) {
        for (views::View* grandchild : child->children()) {
          if (grandchild->GetVisible() && IsHitInView(grandchild, point)) {
@@ -625,7 +664,7 @@
          }
        }
      } else if (IsHitInView(child, point)) {
-@@ -488,10 +492,17 @@ gfx::Size VerticalTabStripRegionView::Ge
+@@ -507,10 +511,17 @@ gfx::Size VerticalTabStripRegionView::Ge
    auto min_size = BaseTabStripRegionView::GetMinimumSize();
    min_size.set_width((state_controller_->IsCollapsed() || IsAnimatingSize())
                           ? GetVerticalTabStripCollapsedWidth()
@@ -644,7 +683,7 @@
  gfx::Size VerticalTabStripRegionView::CalculatePreferredSize(
      const views::SizeBounds& available_size) const {
    auto size = BaseTabStripRegionView::CalculatePreferredSize(available_size);
-@@ -705,11 +716,12 @@ void VerticalTabStripRegionView::OnResiz
+@@ -724,11 +735,12 @@ void VerticalTabStripRegionView::OnResiz
  
    tabs::VerticalTabStripState new_state;
    new_state.collapsed =
@@ -658,7 +697,7 @@
                     tabs::kVerticalTabStripUncollapsedMaxWidth);
      const int default_uncollapsed_width =
          GetVerticalTabStripDefaultUncollapsedWidth();
-@@ -776,6 +788,12 @@ bool VerticalTabStripRegionView::IsColla
+@@ -795,6 +807,12 @@ bool VerticalTabStripRegionView::IsColla
  }
  
  void VerticalTabStripRegionView::RequestCollapse(bool collapse) {
@@ -671,17 +710,7 @@
    target_collapse_state_.collapsed = collapse;
    if (collapse) {
      suppress_expand_on_hover_ = IsCollapseButtonHovered();
-@@ -844,7 +862,8 @@ void VerticalTabStripRegionView::AddTabS
-   views::AsViewClass<TabStripView>(view.get())
-       ->AddNewTabContainer(std::move(bottom_button_container));
- 
--  content_area_view_->AddChildViewAt(std::move(view), 0);
-+  content_area_view_->AddChildViewAt(
-+      std::move(view), *content_area_view_->GetIndexOf(gemini_button_));
- 
-   // Pre-set the animation values to the appropriate state.
-   auto* const animation_controller =
-@@ -879,12 +898,26 @@ std::unique_ptr<views::View> VerticalTab
+@@ -895,12 +913,26 @@ std::unique_ptr<views::View> VerticalTab
    return BaseTabStripRegionView::RemoveTabStripView(view);
  }
  
@@ -1091,3 +1120,23 @@
  // A boolean pref set to true if vertical tabs should be on the right side.
  inline constexpr char kHeliumVerticalRightAligned[] =
      "helium.browser.vertical_right_aligned";
+--- a/chrome/browser/ui/views/frame/opaque_browser_frame_view.cc
++++ b/chrome/browser/ui/views/frame/opaque_browser_frame_view.cc
+@@ -537,12 +537,15 @@ bool OpaqueBrowserFrameView::ShouldShowC
+ }
+ 
+ void OpaqueBrowserFrameView::SetCaptionButtonsOpacity(float opacity) {
+-  auto apply = [opacity](views::Button* view) {
++  // Buttons above the sidebar need a layer, because it paints to one.
++  const bool needs_layer =
++      opacity < 1.0f || GetBrowserView()->IsToolbarInSidebar();
++  auto apply = [opacity, needs_layer](views::Button* view) {
+     if (!view) {
+       return;
+     }
+     view->SetCanProcessEventsWithinSubtree(opacity > 0.0f);
+-    if (opacity < 1.0f) {
++    if (needs_layer) {
+       if (!view->layer()) {
+         view->SetPaintToLayer();
+         view->layer()->SetFillsBoundsOpaquely(false);

@@ -34,49 +34,16 @@
  }
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-@@ -88,7 +88,6 @@ constexpr int kResizeAreaWidth = 5;
+@@ -88,7 +88,7 @@ constexpr int kResizeAreaWidth = 5;
  constexpr int kCollapsedResizeAreaWidth = 2;
  constexpr int kKeyboardResizeWidth = 50;
  constexpr int kSnapDistance = 15;
 -constexpr int kBottomContainerGap = 2;
++constexpr int kBottomContainerGap = 4;
  constexpr int kDefaultWidthSnapDistance = 6;
  
  // Shadow is used in expand-on-hover mode. Shadow radius and opacity are dynamic
-@@ -157,24 +156,6 @@ VerticalTabStripRegionView::VerticalTabS
-   // --------------
-   // Views that go into the content area below
- 
--  const int region_horizontal_padding =
--      GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding);
--
--  bottom_button_container_ = content_area_view_->AddChildView(
--      std::make_unique<VerticalTabStripBottomContainer>(
--          state_controller_, root_action_item, browser_view->browser(),
--          base::BindRepeating(
--              &VerticalTabStripRegionView::RecordNewTabButtonPressed,
--              base::Unretained(this))));
--  bottom_button_container_->SetProperty(
--      views::kFlexBehaviorKey,
--      views::FlexSpecification(views::MinimumFlexSizeRule::kPreferred,
--                               views::MaximumFlexSizeRule::kUnbounded));
--  bottom_button_container_->SetProperty(
--      views::kMarginsKey,
--      gfx::Insets::TLBR(kBottomContainerGap, region_horizontal_padding,
--                        0, region_horizontal_padding));
--
-   gemini_button_ =
-       content_area_view_->AddChildView(std::make_unique<views::View>());
- 
-@@ -300,7 +281,7 @@ bool VerticalTabStripRegionView::IsPosit
-     return false;
-   }
- 
--  if (content_area_view_->GetVisible() &&
-+  if (content_area_view_->GetVisible() && bottom_button_container_ &&
-       IsHitInView(bottom_button_container_, point)) {
-     gfx::Point point_in_child = point;
-     views::View::ConvertPointToTarget(this, bottom_button_container_,
-@@ -667,18 +648,10 @@ gfx::Point VerticalTabStripRegionView::G
+@@ -667,18 +667,10 @@ gfx::Point VerticalTabStripRegionView::G
        return GetBoundsInScreen().origin();
      }
  
@@ -99,56 +66,6 @@
        target_y = target_view->GetBoundsInScreen().y();
        *direction = DropArrow::Direction::kDown;
      } else if (replace_index) {
-@@ -860,16 +833,18 @@ void VerticalTabStripRegionView::AddTabS
-       views::kFlexBehaviorKey,
-       views::FlexSpecification(views::MinimumFlexSizeRule::kScaleToMinimum,
-                                views::MaximumFlexSizeRule::kPreferred));
--  view->SetProperty(views::kMarginsKey,
--                    gfx::Insets::TLBR(0, 0, kBottomContainerGap, 0));
- 
--  views::View* const content_parent =
--      content_area_view_ ? content_area_view_.get() : this;
--  std::optional<size_t> bottom_container_index =
--      content_parent->GetIndexOf(bottom_button_container_);
--  CHECK(bottom_container_index.has_value());
--  content_parent->AddChildViewAt(std::move(view),
--                                 bottom_container_index.value());
-+  auto bottom_button_container =
-+      std::make_unique<VerticalTabStripBottomContainer>(
-+          state_controller_, root_action_item(), browser_view()->browser(),
-+          base::BindRepeating(
-+              &VerticalTabStripRegionView::RecordNewTabButtonPressed,
-+              base::Unretained(this)));
-+  bottom_button_container_ = bottom_button_container.get();
-+  views::AsViewClass<TabStripView>(view.get())
-+      ->AddNewTabContainer(std::move(bottom_button_container));
-+
-+  content_area_view_->AddChildViewAt(std::move(view), 0);
- 
-   // Pre-set the animation values to the appropriate state.
-   auto* const animation_controller =
-@@ -900,6 +875,7 @@ std::unique_ptr<views::View> VerticalTab
-   omnibox_tab_helper_observation_.Reset();
-   ResetExpandOnHoverTimers();
-   is_expanded_on_hover_ = false;
-+  bottom_button_container_ = nullptr;
-   return BaseTabStripRegionView::RemoveTabStripView(view);
- }
- 
-@@ -948,12 +924,10 @@ bool VerticalTabStripRegionView::IsColla
- 
- gfx::Rect VerticalTabStripRegionView::GetTabStripDraggableBounds() const {
-   // Tabs should be draggable from the top of the tab strip to the bottom of the
--  // tab strip's max size, saving space for the bottom button container and
--  // padding.
-+  // tab strip's max size, saving space for the padding.
-   gfx::Rect tab_strip_draggable_bounds = tab_strip_view()->GetBoundsInScreen();
-   tab_strip_draggable_bounds.set_height(
-       GetBoundsInScreen().bottom() -
--      bottom_button_container_->GetMinimumSize().height() -
-       GetLayoutConstant(
-           LayoutConstant::kVerticalTabStripUncollapsedVerticalPadding) -
-       tab_strip_draggable_bounds.y());
 --- a/chrome/browser/ui/views/tabs/common/BUILD.gn
 +++ b/chrome/browser/ui/views/tabs/common/BUILD.gn
 @@ -50,7 +50,6 @@ source_set("impl") {
@@ -309,14 +226,15 @@
  views::ScrollView* PinnedTabContainerView::GetScrollViewForContainer() const {
    if (!collection_node_) {
      return nullptr;
-@@ -312,19 +260,11 @@ views::ScrollView* PinnedTabContainerVie
+@@ -310,23 +258,6 @@ views::ScrollView* PinnedTabContainerVie
+       const_cast<PinnedTabContainerView*>(this));
+ }
  
- gfx::Rect PinnedTabContainerView::GetDraggingViewsClampingBounds() const {
-   // Unlike the unpinned container, this one already leaves out the side
+-gfx::Rect PinnedTabContainerView::GetDraggingViewsClampingBounds() const {
+-  // Unlike the unpinned container, this one already leaves out the side
 -  // padding of the tab strip, and its pins stay within its outline.
-+  // padding of the tab strip.
-   const auto* scroll_view = GetScrollViewForContainer();
-   CHECK(scroll_view);
+-  const auto* scroll_view = GetScrollViewForContainer();
+-  CHECK(scroll_view);
 -  gfx::Rect clamping_bounds = views::View::ConvertRectToTarget(
 -      scroll_view, this, scroll_view->GetLocalBounds());
 -  clamping_bounds.Inset(GetInsets());
@@ -327,11 +245,11 @@
 -                              kSquashedDragHorizontalPadding);
 -  }
 -  return clamping_bounds;
-+  return views::View::ConvertRectToTarget(scroll_view, this,
-+                                          scroll_view->GetLocalBounds());
- }
- 
+-}
+-
  void PinnedTabContainerView::SnapViewsToTargetLayout(
+     const std::vector<const views::View*>& views_to_snap) {
+   layout_manager_->SnapViewsToTargetLayout(views_to_snap);
 --- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h
 +++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h
 @@ -58,10 +58,7 @@ class PinnedTabContainerView
@@ -346,7 +264,13 @@
  
    // DraggedTabsContainer:
    views::ScrollView* GetScrollViewForContainer() const override;
-@@ -76,25 +73,18 @@ class PinnedTabContainerView
+@@ -70,31 +67,23 @@ class PinnedTabContainerView
+   const views::ProposedLayout& GetLayoutForDrag() const override;
+   const TabCollectionNode* GetCollectionNodeFromView(
+       const views::View& view) const override;
+-  gfx::Rect GetDraggingViewsClampingBounds() const override;
+ 
+   // While in horizontal orientation, the x-coordinate of the single row is
    // used to determine the drop index.
    std::optional<BrowserRootView::DropIndex> GetLinkDropIndexForHorizontal(
        const gfx::Point& loc_in_container);
@@ -408,62 +332,22 @@
    if (orientation_ == TabStripOrientation::kHorizontal) {
      unpinned_tab_scroll_type_recorder_ =
          std::make_unique<tabs::UnpinnedTabScrollTypeRecorder>(
-@@ -307,6 +313,14 @@ TabStripView::~TabStripView() {
-   }
- }
- 
-+void TabStripView::AddNewTabContainer(std::unique_ptr<views::View> container) {
-+  CHECK_EQ(orientation_, TabStripOrientation::kVertical);
-+  CHECK(!new_tab_container_);
-+  new_tab_container_ =
-+      AddChildViewAt(std::move(container),
-+                     GetIndexOf(unpinned_tabs_scroll_view_).value());
-+}
-+
- const TabStripCollectionController* TabStripView::GetController() const {
-   return collection_node_ ? collection_node_->GetController() : nullptr;
- }
---- a/chrome/browser/ui/views/tabs/common/tab_strip_view.h
-+++ b/chrome/browser/ui/views/tabs/common/tab_strip_view.h
-@@ -51,6 +51,10 @@ class TabStripView final : public views:
- 
-   views::Separator* GetTabsSeparator() const { return tabs_separator_; }
- 
-+  // Adds the view with the new tab button of the vertical tab strip, which is
-+  // shown between the pinned and unpinned tabs.
-+  void AddNewTabContainer(std::unique_ptr<views::View> container);
-+
-   PinnedTabContainerView* GetPinnedTabsContainer() const;
-   UnpinnedTabContainerView* GetUnpinnedTabsContainer() const;
-   TabScrollButtonContainer* GetScrollButtonContainer() const;
-@@ -193,6 +197,7 @@ class TabStripView final : public views:
-   raw_ptr<HorizontalTabStripOverflowIndicatorView>
-       pinned_right_overflow_indicator_ = nullptr;
-   raw_ptr<views::Separator> tabs_separator_ = nullptr;
-+  raw_ptr<views::View> new_tab_container_ = nullptr;
-   raw_ptr<views::ScrollView> unpinned_tabs_scroll_view_ = nullptr;
-   raw_ptr<UnpinnedTabContainerView> unpinned_tabs_container_view_ = nullptr;
-   raw_ptr<HorizontalTabStripOverflowIndicatorView>
 --- a/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc
-@@ -22,9 +22,13 @@
+@@ -22,9 +22,9 @@
  
  namespace {
  
 -// The gap that the vertical tab strip region adds above the new tab button,
 -// kBottomContainerGap in vertical_tab_strip_region_view.cc.
 -constexpr int kNewTabButtonTopGap = 2;
-+// The space above and below the separator between the pinned tabs and the new
-+// tab button of the vertical tab strip.
++// The space above and below the separator between the pinned and unpinned tabs
++// of the vertical tab strip.
 +constexpr int kTabsSeparatorMargin = 10;
-+
-+// The gap between the new tab button and the unpinned tabs of the vertical tab
-+// strip.
-+constexpr int kNewTabContainerBottomMargin = 4;
  
  // The pinned container main axis size should not be larger than half the
  // available space unless the unpinned container will not fill that space.
-@@ -259,22 +263,11 @@ views::ProposedLayout TabStripViewLayout
+@@ -259,69 +259,57 @@ views::ProposedLayout TabStripViewLayout
    const int region_horizontal_padding =
        GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding);
  
@@ -481,13 +365,13 @@
    int y = 0;
  
    // Determine container preferred heights.
-   views::SizeBounds pinned_tab_container_size_bounds =
+-  views::SizeBounds pinned_tab_container_size_bounds =
 -      size_bounds.Inset(gfx::Insets::VH(0, pinned_horizontal_padding));
-+      size_bounds.Inset(gfx::Insets::VH(0, region_horizontal_padding));
    const int pinned_preferred_height =
-       pinned_tabs_scroll_view
-           ->GetPreferredSize(pinned_tab_container_size_bounds)
-@@ -282,45 +275,67 @@ views::ProposedLayout TabStripViewLayout
+-      pinned_tabs_scroll_view
+-          ->GetPreferredSize(pinned_tab_container_size_bounds)
+-          .height();
++      pinned_tabs_scroll_view->GetPreferredSize(size_bounds).height();
    const int unpinned_preferred_height =
        unpinned_tabs_scroll_view->GetPreferredSize(size_bounds).height();
  
@@ -501,12 +385,6 @@
 +      pinned_preferred_height != 0
 +          ? 2 * kTabsSeparatorMargin + views::Separator::kThickness
 +          : 0;
-+  const int new_tab_container_height =
-+      tab_strip_view->new_tab_container_
-+          ? tab_strip_view->new_tab_container_
-+                ->GetPreferredSize(pinned_tab_container_size_bounds)
-+                .height()
-+          : 0;
  
    // If the height is bounded, calculate the available space for laying out the
    // pinned and unpinned containers.
@@ -518,10 +396,8 @@
 -    }
      // Clamp the remaining height to 0 if we have less space.
 -    remaining_height = std::max(remaining_height, 0);
-+    remaining_height = std::max(
-+        size_bounds.height().value() - separator_height -
-+            new_tab_container_height - kNewTabContainerBottomMargin,
-+        0);
++    remaining_height =
++        std::max(size_bounds.height().value() - separator_height, 0);
    }
  
    // Place the pinned container.
@@ -539,37 +415,31 @@
          min_pinned_height);
      remaining_height -= pinned_container_height;
    }
-   gfx::Rect pinned_container_bounds(
+-  gfx::Rect pinned_container_bounds(
 -      pinned_horizontal_padding, y,
-+      region_horizontal_padding, y,
-       pinned_tab_container_size_bounds.width().value(),
-       pinned_container_height);
+-      pinned_tab_container_size_bounds.width().value(),
+-      pinned_container_height);
++  gfx::Rect pinned_container_bounds(0, y, size_bounds.width().value(),
++                                    pinned_container_height);
    layouts.child_layouts.emplace_back(pinned_tabs_scroll_view,
                                       pinned_tabs_scroll_view->GetVisible(),
                                       pinned_container_bounds);
  
 -  if (pinned_container_bounds.height()) {
 -    y += pinned_container_bounds.height() + pinned_bottom_padding;
+-  }
 +  y += pinned_container_bounds.height();
 +
 +  gfx::Rect separator_bounds(
 +      region_horizontal_padding, y + kTabsSeparatorMargin,
-+      pinned_tab_container_size_bounds.width().value(),
++      size_bounds.width().value() - 2 * region_horizontal_padding,
 +      views::Separator::kThickness);
 +  layouts.child_layouts.emplace_back(tab_strip_view->tabs_separator_.get(),
 +                                     separator_height != 0, separator_bounds);
 +  y += separator_height;
-+
-+  if (tab_strip_view->new_tab_container_) {
-+    layouts.child_layouts.emplace_back(
-+        tab_strip_view->new_tab_container_.get(), true,
-+        gfx::Rect(region_horizontal_padding, y,
-+                  pinned_tab_container_size_bounds.width().value(),
-+                  new_tab_container_height));
-+    y += new_tab_container_height + kNewTabContainerBottomMargin;
-   }
  
    // Place the unpinned container using the entire available width, we do not
+   // inset the x value by `region_horizontal_padding` here because, when the tab
 --- a/chrome/browser/ui/views/tabs/common/tab_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
 @@ -23,6 +23,7 @@

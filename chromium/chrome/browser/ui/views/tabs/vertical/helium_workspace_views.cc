@@ -12,7 +12,6 @@
 #include "base/functional/bind.h"
 #include "base/memory/weak_ptr.h"
 #include "base/strings/utf_string_conversions.h"
-#include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/layout_constants.h"
@@ -26,6 +25,7 @@
 #include "ui/base/models/dialog_model_field.h"
 #include "ui/base/models/dialog_model_host.h"
 #include "ui/base/models/image_model.h"
+#include "ui/base/mojom/menu_source_type.mojom.h"
 #include "ui/color/color_id.h"
 #include "ui/compositor/layer.h"
 #include "ui/gfx/geometry/insets.h"
@@ -37,6 +37,7 @@
 #include "ui/views/controls/button/image_button.h"
 #include "ui/views/controls/button/image_button_factory.h"
 #include "ui/views/controls/highlight_path_generator.h"
+#include "ui/views/controls/menu/menu_runner.h"
 #include "ui/views/layout/table_layout.h"
 #include "ui/views/style/typography.h"
 #include "ui/views/widget/widget.h"
@@ -162,6 +163,8 @@ WorkspaceHeading::WorkspaceHeading(BrowserWindowInterface* browser)
   ConfigureButton(this);
   SetCallback(base::BindRepeating(&WorkspaceHeading::ShowEditor,
                                   base::Unretained(this)));
+  set_context_menu_controller(this);
+  menu_model_.AddItemWithStringId(0, IDS_HELIUM_WORKSPACE_NEW);
   SetHorizontalAlignment(gfx::ALIGN_LEFT);
 
   // Align the icon with the tab favicons.
@@ -181,6 +184,22 @@ WorkspaceHeading::WorkspaceHeading(BrowserWindowInterface* browser)
 }
 
 WorkspaceHeading::~WorkspaceHeading() = default;
+
+void WorkspaceHeading::ShowContextMenuForViewImpl(
+    views::View* source,
+    const gfx::Point& point,
+    ui::mojom::MenuSourceType source_type) {
+  menu_runner_ = std::make_unique<views::MenuRunner>(
+      &menu_model_,
+      views::MenuRunner::HAS_MNEMONICS | views::MenuRunner::CONTEXT_MENU);
+  menu_runner_->RunMenuAt(GetWidget(), nullptr, gfx::Rect(point, gfx::Size()),
+                          views::MenuAnchorPosition::kTopLeft, source_type);
+}
+
+void WorkspaceHeading::ExecuteCommand(int command_id, int event_flags) {
+  controller_->Create();
+  ShowEditor();
+}
 
 void WorkspaceHeading::Update() {
   const Workspace& workspace =
@@ -221,7 +240,7 @@ void WorkspaceHeading::ShowEditor() {
     builder.AddExtraButton(base::BindRepeating(&EditorDelegate::Remove,
                                                base::Unretained(delegate_ptr)),
                            ui::DialogModel::Button::Params().SetLabel(
-                               l10n_util::GetStringUTF16(IDS_DELETE)));
+                               l10n_util::GetStringUTF16(IDS_HISTORY_DELETE)));
   }
 
   views::BubbleDialogDelegate::CreateBubbleDeprecated(
@@ -234,18 +253,11 @@ void WorkspaceHeading::ShowEditor() {
 BEGIN_METADATA(WorkspaceHeading)
 END_METADATA
 
-WorkspaceSwitcher::WorkspaceSwitcher(BrowserWindowInterface* browser,
-                                     base::RepeatingClosure on_created)
-    : controller_(*WorkspaceController::From(browser)) {
-  add_button_ = AddChildView(std::make_unique<TabStripFlatEdgeButton>());
-  ConfigureButton(add_button_);
-  add_button_->SetCallback(base::BindRepeating(&WorkspaceController::Create,
-                                               base::Unretained(&*controller_))
-                               .Then(std::move(on_created)));
-  add_button_->UpdateIcon(ui::ImageModel::FromVectorIcon(kAddIcon));
-  add_button_->SetTooltipText(
-      l10n_util::GetStringUTF16(IDS_HELIUM_WORKSPACE_NEW));
-
+WorkspaceSwitcher::WorkspaceSwitcher(
+    BrowserWindowInterface* browser,
+    views::ContextMenuController& context_menu_controller)
+    : controller_(*WorkspaceController::From(browser)),
+      context_menu_controller_(context_menu_controller) {
   changed_subscription_ = controller_->RegisterOnChanged(
       base::BindRepeating(&WorkspaceSwitcher::Update, base::Unretained(this)));
   Update();
@@ -259,23 +271,13 @@ gfx::Size WorkspaceSwitcher::CalculatePreferredSize(
 }
 
 void WorkspaceSwitcher::Layout(PassKey) {
-  gfx::Rect bounds = GetContentsBounds();
-  const int add_button_x = bounds.right() - kSwitcherButtonSize;
-  add_button_->SetBounds(add_button_x, bounds.y(), kSwitcherButtonSize,
-                         kSwitcherButtonSize);
-
-  // Center the icons in the row as long as they don't reach the add button, and
-  // move them closer together once they do.
+  // Center the icons, and move them closer together once they fill the row.
   const int count = buttons_.size();
-  const int available = add_button_x - kSwitcherButtonGap - bounds.x();
   const int pitch = std::min(kSwitcherButtonSize + kSwitcherButtonGap,
-                             (available + kSwitcherButtonGap) / count);
-  const int width = count * pitch - kSwitcherButtonGap;
-  int x =
-      bounds.x() + std::min((bounds.width() - width) / 2, available - width);
+                             (width() + kSwitcherButtonGap) / count);
+  int x = (width() - (count * pitch - kSwitcherButtonGap)) / 2;
   for (TabStripFlatEdgeButton* const button : buttons_) {
-    button->SetBounds(x, bounds.y(), pitch - kSwitcherButtonGap,
-                      kSwitcherButtonSize);
+    button->SetBounds(x, 0, pitch - kSwitcherButtonGap, kSwitcherButtonSize);
     x += pitch;
   }
 }
@@ -288,9 +290,10 @@ void WorkspaceSwitcher::Update() {
     RemoveChildViewT(button);
   }
   while (buttons_.size() < workspaces.size()) {
-    auto* const button = AddChildViewAt(
-        std::make_unique<TabStripFlatEdgeButton>(), buttons_.size());
+    auto* const button =
+        AddChildView(std::make_unique<TabStripFlatEdgeButton>());
     ConfigureButton(button);
+    button->set_context_menu_controller(&*context_menu_controller_);
     button->SetCallback(base::BindRepeating(&WorkspaceController::Activate,
                                             base::Unretained(&*controller_),
                                             buttons_.size()));

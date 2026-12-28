@@ -1941,7 +1941,7 @@
   {
     "name": "IDS_HELIUM_WORKSPACE_NEW",
     "source": "chrome/app/generated_resources.grd",
-    "context": "Tooltip of the button in the sidebar that adds a workspace.",
+    "context": "Item in the context menu of the workspaces that adds one.",
     "message": "New workspace"
   },
   {

@@ -129,14 +129,19 @@ std::optional<views::ProposedLayout> ToolbarView::CalculateSidebarLayout(
   if (has_tiles) {
     std::erase(unplaced, extensions);
   }
+#if BUILDFLAG(IS_MAC)
+  // The menu bar has the commands of the app menu.
+  if (std::erase(unplaced, app_menu_button_)) {
+    place(app_menu_button_, gfx::Rect());
+  }
+#endif
 
   x = width - kMargin;
   int y = kExtensionsTop;
   int bottom = kLocationBarTop + kLocationBarHeight;
   for (views::View* const view : base::Reversed(unplaced)) {
     const gfx::Size size = view->GetPreferredSize();
-    // The menu bar on macOS has the commands of the app menu.
-    if (size.IsEmpty() || (BUILDFLAG(IS_MAC) && view == app_menu_button_)) {
+    if (size.IsEmpty()) {
       place(view, gfx::Rect());
       continue;
     }
