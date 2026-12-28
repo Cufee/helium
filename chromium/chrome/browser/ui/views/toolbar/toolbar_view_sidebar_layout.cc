@@ -50,7 +50,8 @@ std::optional<views::ProposedLayout> ToolbarView::CalculateSidebarLayout(
     layout.child_layouts.push_back({.child_view = view,
                                     .visible = !bounds.IsEmpty(),
                                     .bounds = bounds,
-                                    .available_size = {bounds.size()}});
+                                    .available_size =
+                                        views::SizeBounds(bounds.size())});
   };
 
   std::vector<views::View*> unplaced;
