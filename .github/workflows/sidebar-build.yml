@@ -1,0 +1,130 @@
+name: Build Helium Sidebar
+
+on:
+  workflow_call:
+    inputs:
+      os: { required: true, type: string }
+      arch: { required: true, type: string }
+      platform: { required: true, type: string }
+      source: { required: true, type: string }
+      tag: { required: true, type: string }
+      file: { required: true, type: string }
+
+permissions:
+  contents: read
+
+jobs:
+  start:
+    runs-on: &runner ${{ inputs.os == 'macos' && 'macos-latest' || 'ubuntu-latest' }}
+    outputs: &result
+      complete: ${{ steps.build.outputs.complete }}
+    steps: &phase
+      - uses: actions/checkout@v6
+        with:
+          repository: imputnet/helium-${{ inputs.os }}
+          ref: ${{ inputs.platform }}
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.source }}
+          path: helium-chromium
+          persist-credentials: false
+      - name: Verify the packaging uses the pinned Helium commit
+        run: |
+          base=$(git ls-tree HEAD helium-chromium | awk '{print $3}')
+          test "$base" = "$(jq -er '.helium.commit' helium-chromium/.github/helium.lock.json)"
+      - if: inputs.os == 'macos'
+        uses: ./.github/actions/prepare-environment
+      - if: inputs.os == 'linux'
+        name: Prepare Helium’s Linux toolchain
+        run: |
+          date +%s > epoch_job_start.txt
+          bash .github/scripts/cleanup.sh
+          docker build -t helium-builder -f docker/build.Dockerfile --build-arg UID="$(id -u)" --build-arg GID="$(id -g)" docker
+      - if: github.job != 'start'
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.os }}-${{ inputs.arch }}
+          path: checkpoint
+      - id: build
+        name: Compile and package Helium
+        env:
+          OS: ${{ inputs.os }}
+          ARCH: ${{ inputs.arch }}
+          DEPOT_TOOLS_UPDATE: '0'
+        run: |
+          if [[ $OS == macos ]]; then
+            bash helium-chromium/.github/scripts/build-sidebar-macos.sh "$ARCH"
+          else
+            docker run --rm -v "$PWD:/repo" -v "$GITHUB_OUTPUT:/github-output" \
+              -e GITHUB_OUTPUT=/github-output -e ARCH -e DEPOT_TOOLS_UPDATE \
+              helium-builder bash helium-chromium/.github/scripts/build-sidebar-linux.sh
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.os }}-${{ inputs.arch }}
+          path: output/
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 1
+
+  # Chromium can outlast the six-hour limit of a hosted runner.
+  resume1:
+    needs: start
+    if: needs.start.outputs.complete == 'false'
+    runs-on: *runner
+    outputs: *result
+    steps: *phase
+
+  resume2:
+    needs: resume1
+    if: needs.resume1.outputs.complete == 'false'
+    runs-on: *runner
+    outputs: *result
+    steps: *phase
+
+  resume3:
+    needs: resume2
+    if: needs.resume2.outputs.complete == 'false'
+    runs-on: *runner
+    outputs: *result
+    steps: *phase
+
+  resume4:
+    needs: resume3
+    if: needs.resume3.outputs.complete == 'false'
+    runs-on: *runner
+    outputs: *result
+    steps: *phase
+
+  publish:
+    needs: [start, resume1, resume2, resume3, resume4]
+    if: ${{ !cancelled() && !failure() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - run: test "${{ contains(needs.*.outputs.complete, 'true') }}" = true
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.os }}-${{ inputs.arch }}
+          path: assets
+      # Never replace a published archive: Nix pins its hash.
+      - name: Add the archive to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          FILE: assets/${{ inputs.file }}
+        run: |
+          args=(--prerelease=false --latest)
+          if [[ $FILE == *.zip ]]; then
+            unzip -tq "$FILE"
+          else
+            xz -t "$FILE"
+            hash=$(openssl dgst -sha256 -binary "$FILE" | base64)
+            args+=(--notes "$(gh release view "$TAG" --json body --jq .body)"$'\n\n'"Linux Nix fetchurl hash: \`sha256-$hash\`")
+          fi
+          gh release upload "$TAG" "$FILE"
+          gh release edit "$TAG" "${args[@]}"

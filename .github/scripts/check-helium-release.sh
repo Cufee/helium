@@ -13,18 +13,22 @@ fi
 
 sha=$(gh api "repos/imputnet/helium/commits/refs/tags/$tag" --jq .sha)
 [[ $sha =~ ^[0-9a-f]{40}$ ]]
-linux=$(gh api repos/imputnet/helium-linux/releases/latest --jq 'select(.draft == false and .prerelease == false) | .tag_name')
-[[ $linux =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
-commit=$(gh api "repos/imputnet/helium-linux/commits/refs/tags/$linux" --jq .sha)
-[[ $commit =~ ^[0-9a-f]{40}$ ]]
-base=$(gh api "repos/imputnet/helium-linux/contents/helium-chromium?ref=$commit" --jq .sha)
-if [[ ${linux%.*} != "$tag" || $base != "$sha" ]]; then
-  echo "Waiting for helium-linux to package Helium $tag at $sha."
-  exit 0
-fi
+next=$(jq -n --arg tag "$tag" --arg sha "$sha" '{helium: {tag: $tag, commit: $sha}}')
+for repo in helium-linux helium-macos helium-windows; do
+  release=$(gh api "repos/imputnet/$repo/releases/latest" --jq 'select(.draft == false and .prerelease == false) | .tag_name')
+  [[ $release =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
+  commit=$(gh api "repos/imputnet/$repo/commits/refs/tags/$release" --jq .sha)
+  [[ $commit =~ ^[0-9a-f]{40}$ ]]
+  base=$(gh api "repos/imputnet/$repo/contents/helium-chromium?ref=$commit" --jq .sha)
+  if [[ ${release%.*} != "$tag" || $base != "$sha" ]]; then
+    echo "Waiting for $repo to package Helium $tag at $sha."
+    exit 0
+  fi
+  next=$(jq --arg repo "$repo" --arg tag "$release" --arg commit "$commit" \
+    '.[$repo] = {tag: $tag, commit: $commit}' <<< "$next")
+done
 
 git fetch --no-tags https://github.com/imputnet/helium.git "refs/tags/$tag"
 [[ $(git rev-parse 'FETCH_HEAD^{commit}') == "$sha" ]]
-jq -n --arg tag "$tag" --arg sha "$sha" --arg linux "$linux" --arg commit "$commit" \
-  '{helium: {tag: $tag, commit: $sha}, "helium-linux": {tag: $linux, commit: $commit}}' > "$RUNNER_TEMP/helium.lock.json"
+echo "$next" > "$RUNNER_TEMP/helium.lock.json"
 echo 'sync=true' >> "$GITHUB_OUTPUT"
