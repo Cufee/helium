@@ -13,6 +13,8 @@
 
 #include "base/values.h"
 #include "components/split_tabs/split_tab_visual_data.h"
+#include "components/tab_groups/tab_group_color.h"
+#include "components/tab_groups/tab_group_visual_data.h"
 #include "url/gurl.h"
 
 namespace helium_pins {
@@ -25,6 +27,12 @@ struct Pin {
   // The id of the first pin of the split that this pin is part of, if any.
   std::string split;
   split_tabs::SplitTabVisualData split_visual_data;
+
+  // The id of the group that this pin is part of, if any. Every window has its
+  // own tab group for it.
+  std::string group;
+  tab_groups::TabGroupVisualData group_visual_data{
+      std::u16string(), tab_groups::TabGroupColorId::kGrey};
 
   // The id of the container that the pin's tabs are in, if any.
   std::string container_id;
@@ -60,6 +68,10 @@ class PinList {
 
   // Returns the pin id, or end() if the list doesn't have it.
   iterator Find(const std::string& id);
+
+  // Returns whether the pin at position belongs to a group. Pins that are apart
+  // from the start of their group don't.
+  bool IsInGroup(const_iterator position) const;
 
   iterator begin() { return pins_.begin(); }
   iterator end() { return pins_.end(); }

@@ -32,6 +32,7 @@
 #include "chrome/browser/ui/tabs/helium_pins_tab_controller.h"
 #include "chrome/browser/ui/tabs/helium_pins_util.h"
 #include "chrome/browser/ui/tabs/pinned_tab_service.h"
+#include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
 #include "chrome/common/pref_names.h"
@@ -39,7 +40,10 @@
 #include "components/history/core/browser/history_types.h"
 #include "components/prefs/pref_service.h"
 #include "components/split_tabs/split_tab_id.h"
+#include "components/tab_groups/tab_group_id.h"
+#include "components/tab_groups/tab_group_visual_data.h"
 #include "components/tabs/public/split_tab_data.h"
+#include "components/tabs/public/tab_group.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/invalidate_type.h"
 #include "content/public/browser/navigation_controller.h"
@@ -189,9 +193,8 @@ content::NavigationEntry* GetUntitledHibernatedEntry(tabs::TabInterface* tab,
 
   content::NavigationEntry* const entry =
       contents->GetController().GetLastCommittedEntry();
-  return entry->GetVirtualURL() == url && entry->GetTitle().empty()
-             ? entry
-             : nullptr;
+  return entry->GetVirtualURL() == url && entry->GetTitle().empty() ? entry
+                                                                    : nullptr;
 }
 
 // Shows the title from result on handle's tab while it's still hibernated
@@ -522,6 +525,47 @@ void HeliumPinsService::OnSplitTabChanged(const SplitTabChange& change) {
   }
 }
 
+void HeliumPinsService::TabGroupedStateChanged(
+    TabStripModel* tab_strip_model,
+    std::optional<tab_groups::TabGroupId> old_group,
+    std::optional<tab_groups::TabGroupId> new_group,
+    tabs::TabInterface* tab,
+    int index) {
+  if (tab->IsPinned()) {
+    OnPinnedGroupsChanged(tab_strip_model);
+  }
+}
+
+void HeliumPinsService::OnTabGroupChanged(const TabGroupChange& change) {
+  if (change.type == TabGroupChange::kVisualsChanged &&
+      change.model->IsGroupPinned(change.group)) {
+    OnPinnedGroupsChanged(change.model);
+  }
+}
+
+void HeliumPinsService::OnPinnedGroupsChanged(TabStripModel* model) {
+  BrowserWindowInterface* const browser =
+      model->delegate()->GetBrowserWindowInterface();
+
+  // Like splits, groups are only taken from windows that show the pin list's,
+  // and closed pins come back to them.
+  if (applying_changes_ || !IsSyncedBrowser(browser) || model->closing_all() ||
+      browser->IsDeleteScheduled() || browser_shutdown::HasShutdownStarted() ||
+      std::ranges::contains(unreconciled_browsers_, browser,
+                            &base::WeakPtr<BrowserWindowInterface>::get) ||
+      (pending_removal_ && pending_removal_->model == model)) {
+    return;
+  }
+
+  if (!CanChangePins(browser)) {
+    drag_tracker_.AddReorderedWindow(browser->GetWeakPtr());
+    ScheduleReconcile(nullptr, kReconcileRetryDelay);
+  } else if (UpdateGroups(browser)) {
+    SavePins();
+    ScheduleReconcileOthers(browser);
+  }
+}
+
 void HeliumPinsService::OnPersistentPinsChanged() {
   TabStripModelObserver::StopObservingAll(this);
   UpdatePinnedTabService();
@@ -594,6 +638,7 @@ void HeliumPinsService::AdoptPins(BrowserWindowInterface* browser) {
   }
 
   UpdateSplits(browser);
+  UpdateGroups(browser);
 }
 
 void HeliumPinsService::UpdatePinnedTabService() {
@@ -658,8 +703,9 @@ void HeliumPinsService::AddPin(BrowserWindowInterface* browser,
 
   InsertNewPin(browser, controller);
 
-  // Splits are pinned as a whole.
+  // Splits and groups are pinned as a whole.
   UpdateSplits(browser);
+  UpdateGroups(browser);
   SavePins();
   ScheduleReconcileOthers(browser);
 }
@@ -851,7 +897,7 @@ void HeliumPinsService::ReorderPins(BrowserWindowInterface* browser) {
     }
   }
 
-  if (changed) {
+  if (UpdateGroups(browser) || changed) {
     SavePins();
     ScheduleReconcileOthers(browser);
   }
@@ -880,6 +926,18 @@ std::string HeliumPinsService::InsertNewPin(
   tabs::TabInterface* const tab = &controller->tab();
   Pin pin{CreatePinId(), GetNewPinUrl(tab->GetContents())};
   pin.container_id = GetContainerId(tab->GetContents());
+
+  // New pins of a group are in the group that its other pins have.
+  for (HeliumPinsTabController* other : GetPinnedTabControllers(browser)) {
+    const auto it = pins_.Find(other->pin_id());
+    if (tab->GetGroup() && it != pins_.end() &&
+        other->tab().GetGroup() == tab->GetGroup()) {
+      pin.group = it->group;
+      pin.group_visual_data = it->group_visual_data;
+      break;
+    }
+  }
+
   pins_.insert(pins_.begin() + GetNewPinPosition(browser, tab), pin);
   controller->SetPin(pin.id, pin.url);
 
@@ -1048,10 +1106,12 @@ void HeliumPinsService::Reconcile(BrowserWindowInterface* browser) {
   // Splits that the pin list no longer has are taken apart first, so that their
   // pins are put in place one by one below.
   RemoveStaleSplits(browser);
+  RemoveStaleGroups(browser);
 
-  // Add missing pins and restore the shared order. Splits are moved as a whole,
-  // so that they aren't broken up.
+  // Add missing pins and restore the shared order. Splits and groups are moved
+  // as a whole, so that they aren't broken up.
   int next_index = 0;
+  std::set<tab_groups::TabGroupId> placed_groups;
   for (const Pin& pin : pins_) {
     const auto it = present.find(pin.id);
     if (it == present.end()) {
@@ -1067,6 +1127,11 @@ void HeliumPinsService::Reconcile(BrowserWindowInterface* browser) {
     }
 
     tabs::TabInterface* const tab = &it->second->tab();
+    const std::optional<tab_groups::TabGroupId> group = tab->GetGroup();
+    if (group && placed_groups.insert(*group).second) {
+      model->MoveGroupTo(*group, next_index);
+    }
+
     const int index = model->GetIndexOfTab(tab);
 
     // The tab's split was already put in place with another of its pins.
@@ -1078,8 +1143,7 @@ void HeliumPinsService::Reconcile(BrowserWindowInterface* browser) {
       const std::vector<tabs::TabInterface*> split_tabs =
           model->GetSplitData(*split)->ListTabs();
       if (model->GetIndexOfTab(split_tabs.front()) != next_index) {
-        model->MoveSplitTo(*split, next_index, /*pinned=*/true,
-                           /*group_id=*/std::nullopt);
+        model->MoveSplitTo(*split, next_index, /*pinned=*/true, group);
       }
 
       // The tabs inside the split are in the order of their pins, too.
@@ -1098,6 +1162,7 @@ void HeliumPinsService::Reconcile(BrowserWindowInterface* browser) {
     }
   }
 
+  ReconcileGroups(browser);
   ReconcileSplits(browser);
 
   if (pins_changed) {
@@ -1206,6 +1271,119 @@ void HeliumPinsService::ReconcileSplits(BrowserWindowInterface* browser) {
   }
 }
 
+void HeliumPinsService::RemoveStaleGroups(BrowserWindowInterface* browser) {
+  TabStripModel* const model = browser->GetTabStripModel();
+
+  // The pin list's group of each group in browser, which its first pin decides.
+  std::map<tab_groups::TabGroupId, std::string> groups;
+  std::set<std::string> seen;
+  std::vector<int> stale;
+  for (HeliumPinsTabController* controller : GetPinnedTabControllers(browser)) {
+    const std::optional<tab_groups::TabGroupId> group_id =
+        controller->tab().GetGroup();
+    if (!group_id) {
+      continue;
+    }
+
+    const auto it = pins_.Find(controller->pin_id());
+    const std::string group =
+        it != pins_.end() && pins_.IsInGroup(it) ? it->group : std::string();
+    const auto [entry, is_first] = groups.try_emplace(*group_id, group);
+    if (is_first && !seen.insert(group).second) {
+      entry->second.clear();
+    }
+
+    if (group.empty() || entry->second != group) {
+      stale.push_back(model->GetIndexOfTab(&controller->tab()));
+    }
+  }
+
+  model->RemoveFromGroup(stale);
+}
+
+bool HeliumPinsService::UpdateGroups(BrowserWindowInterface* browser) {
+  TabStripModel* const model = browser->GetTabStripModel();
+  std::map<tab_groups::TabGroupId, std::string> groups;
+  std::set<std::string> seen;
+  bool changed = false;
+  for (HeliumPinsTabController* controller : GetPinnedTabControllers(browser)) {
+    const auto it = pins_.Find(controller->pin_id());
+    if (it == pins_.end()) {
+      continue;
+    }
+
+    std::string group;
+    if (const std::optional<tab_groups::TabGroupId> group_id =
+            controller->tab().GetGroup()) {
+      // Groups keep their ids, which pins missing from browser refer to.
+      const auto [entry, is_first] = groups.try_emplace(*group_id, it->group);
+      if (is_first && (it->group.empty() || !seen.insert(it->group).second)) {
+        entry->second = group_id->ToString();
+      }
+
+      group = entry->second;
+      const tab_groups::TabGroupVisualData& visual_data =
+          *model->group_model()->GetTabGroup(*group_id)->visual_data();
+      if (it->group_visual_data != visual_data) {
+        it->group_visual_data = visual_data;
+        changed = true;
+      }
+    }
+
+    if (it->group != group) {
+      it->group = std::move(group);
+      changed = true;
+    }
+  }
+
+  return changed;
+}
+
+void HeliumPinsService::ReconcileGroups(BrowserWindowInterface* browser) {
+  TabStripModel* const model = browser->GetTabStripModel();
+  std::map<std::string, std::vector<tabs::TabInterface*>> groups;
+  for (HeliumPinsTabController* controller : GetPinnedTabControllers(browser)) {
+    const auto it = pins_.Find(controller->pin_id());
+    if (it != pins_.end() && pins_.IsInGroup(it)) {
+      groups[it->group].push_back(&controller->tab());
+    }
+  }
+
+  for (const auto& [group, group_tabs] : groups) {
+    std::optional<tab_groups::TabGroupId> group_id;
+    std::vector<int> missing;
+    for (tabs::TabInterface* tab : group_tabs) {
+      if (tab->GetGroup()) {
+        group_id = tab->GetGroup();
+      } else {
+        missing.push_back(model->GetIndexOfTab(tab));
+      }
+    }
+
+    // Windows collapse their groups on their own, but start with what the pin
+    // list has.
+    const tab_groups::TabGroupVisualData& shared =
+        std::ranges::find(pins_, group, &Pin::group)->group_visual_data;
+    const bool is_collapsed =
+        group_id ? model->IsGroupCollapsed(*group_id) : shared.is_collapsed();
+    if (!group_id) {
+      group_id = tab_groups::TabGroupId::GenerateNew();
+    }
+
+    if (!missing.empty()) {
+      model->AddToGroupForRestore(missing, *group_id);
+    }
+
+    const tab_groups::TabGroupVisualData visual_data(
+        shared.title(), shared.color(), is_collapsed);
+    if (*model->group_model()->GetTabGroup(*group_id)->visual_data() !=
+        visual_data) {
+      model->ChangeTabGroupVisuals(*group_id, visual_data,
+                                   /*is_customized=*/true);
+    }
+  }
+}
+
 bool HeliumPinsService::ImportLegacySplits(
     BrowserWindowInterface* browser,
     const std::vector<HeliumPinsTabController*>& restored) {
@@ -1281,12 +1459,16 @@ void HeliumPinsService::InsertHibernatedPin(BrowserWindowInterface* browser,
     }
   }
 
-  content::WebContents* const contents =
-      chrome::AddDeferredTab(browser, pin.url, title, index, /*pin=*/true,
-                             base::OptionalToPtr(
-                                 GetPinStoragePartitionConfig(profile_, pin)));
+  content::WebContents* const contents = chrome::AddDeferredTab(
+      browser, pin.url, title, index, /*pin=*/true,
+      base::OptionalToPtr(GetPinStoragePartitionConfig(profile_, pin)));
   tabs::TabInterface* const tab = tabs::TabInterface::GetFromContents(contents);
   HeliumPinsTabController::From(tab)->SetPin(pin.id, pin.url);
+
+  // Restored tabs are inserted after the group that they would end up in.
+  TabStripModel* const model = browser->GetTabStripModel();
+  model->MoveWebContentsAt(model->GetIndexOfTab(tab), index,
+                           /*select_after_move=*/false);
 
   // Without a copy to take it from, the title comes from history.
   RequestHibernatedTitle(tab, pin.url);

@@ -85,6 +85,15 @@ class HeliumPinsService : public KeyedService,
   void OnTabWillBeRemoved(tabs::TabInterface* tab, int index) override;
   void OnTabPinnedStateChanged(tabs::TabInterface* tab, int index) override;
   void OnSplitTabChanged(const SplitTabChange& change) override;
+  void TabGroupedStateChanged(TabStripModel* tab_strip_model,
+                              std::optional<tab_groups::TabGroupId> old_group,
+                              std::optional<tab_groups::TabGroupId> new_group,
+                              tabs::TabInterface* tab,
+                              int index) override;
+  void OnTabGroupChanged(const TabGroupChange& change) override;
+
+  // Handles changes of the groups of pinned tabs in model.
+  void OnPinnedGroupsChanged(TabStripModel* model);
 
   void OnPersistentPinsChanged();
 
@@ -127,7 +136,8 @@ class HeliumPinsService : public KeyedService,
   // unless tabs were dragged back into them.
   void CloseWindowsEmptiedByDrags();
 
-  // Takes the order of the pins in browser after the user moved one.
+  // Takes the order and the groups of the pins in browser after the user moved
+  // one.
   void ReorderPins(BrowserWindowInterface* browser);
 
   // Returns the pin list position for a new pin tab in browser, right
@@ -163,6 +173,17 @@ class HeliumPinsService : public KeyedService,
   // Splits the pins of browser that are split in the pin list, once
   // RemoveStaleSplits() took the stale splits apart.
   void ReconcileSplits(BrowserWindowInterface* browser);
+
+  // Takes pins of browser out of groups that they aren't in in the pin list.
+  void RemoveStaleGroups(BrowserWindowInterface* browser);
+
+  // Takes the pinned groups of browser into the pin list. Returns whether the
+  // pin list changed.
+  bool UpdateGroups(BrowserWindowInterface* browser);
+
+  // Groups the pins of browser that are grouped in the pin list, once
+  // RemoveStaleGroups() took them out of other groups.
+  void ReconcileGroups(BrowserWindowInterface* browser);
 
   // Takes the pinned splits made of restored tabs, which had no pin ids, into
   // the pin list. Returns whether the pin list changed.

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "base/strings/utf_string_conversions.h"
 #include "base/uuid.h"
 
 namespace helium_pins {
@@ -21,6 +22,10 @@ constexpr char kSplitKey[] = "split";
 constexpr char kSplitLayoutKey[] = "split_layout";
 constexpr char kSplitRatioKey[] = "split_ratio";
 constexpr char kStackedLayout[] = "stacked";
+constexpr char kGroupKey[] = "group";
+constexpr char kGroupTitleKey[] = "group_title";
+constexpr char kGroupColorKey[] = "group_color";
+constexpr char kGroupCollapsedKey[] = "group_collapsed";
 // Shared with PinnedTabCodec, which opens pins at startup in their container.
 constexpr char kContainerIdKey[] = "container_id";
 
@@ -71,6 +76,16 @@ PinList PinList::FromPref(const base::ListValue& value) {
             dict->FindDouble(kSplitRatioKey).value_or(0.5));
       }
 
+      if (const std::string* const group = dict->FindString(kGroupKey)) {
+        Pin& pin = list.pins_.back();
+        pin.group = *group;
+        const std::string* const title = dict->FindString(kGroupTitleKey);
+        pin.group_visual_data = tab_groups::TabGroupVisualData(
+            title ? base::UTF8ToUTF16(*title) : std::u16string(),
+            static_cast<uint32_t>(dict->FindInt(kGroupColorKey).value_or(0)),
+            dict->FindBool(kGroupCollapsedKey).value_or(false));
+      }
+
       continue;
     }
 
@@ -105,6 +120,14 @@ base::ListValue PinList::ToPref() const {
       entry.Set(kSplitRatioKey, pin.split_visual_data.split_ratio());
     }
 
+    if (!pin.group.empty()) {
+      entry.Set(kGroupKey, pin.group);
+      entry.Set(kGroupTitleKey, pin.group_visual_data.title());
+      entry.Set(kGroupColorKey,
+                static_cast<int>(pin.group_visual_data.color()));
+      entry.Set(kGroupCollapsedKey, pin.group_visual_data.is_collapsed());
+    }
+
     value.Append(std::move(entry));
   }
 
@@ -113,6 +136,14 @@ base::ListValue PinList::ToPref() const {
 
 PinList::iterator PinList::Find(const std::string& id) {
   return std::ranges::find(pins_, id, &Pin::id);
+}
+
+bool PinList::IsInGroup(const_iterator position) const {
+  const auto start = std::ranges::find(pins_, position->group, &Pin::group);
+  return !position->group.empty() &&
+         std::all_of(start, position, [position](const Pin& pin) {
+           return pin.group == position->group;
+         });
 }
 
 PinList::iterator PinList::insert(const_iterator position, Pin pin) {

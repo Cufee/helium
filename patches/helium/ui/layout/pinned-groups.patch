@@ -1,0 +1,774 @@
+--- a/chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_utils.cc
++++ b/chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_utils.cc
+@@ -302,6 +302,14 @@ void SavedTabGroupUtils::DeleteSavedGrou
+ 
+         if (local_group_id) {
+           tab_group_service->RemoveGroup(local_group_id.value());
++
++          // Pins that are only closed come back hibernated.
++          if (BrowserWindowInterface* const group_browser =
++                  SavedTabGroupUtils::GetBrowserWithTabGroupId(
++                      *local_group_id)) {
++            group_browser->GetTabStripModel()->SetGroupPinned(*local_group_id,
++                                                              false);
++          }
+           SavedTabGroupUtils::RemoveGroupFromTabstrip(nullptr,
+                                                       local_group_id.value());
+         } else {
+--- a/chrome/browser/ui/tabs/tab_strip_model.cc
++++ b/chrome/browser/ui/tabs/tab_strip_model.cc
+@@ -715,6 +715,8 @@ TabStripModel::DetachTabGroupForInsertio
+     index++;
+   }
+ 
++  const bool pinned = IsGroupPinned(group_id);
++
+   // Exit focus mode before detaching the collection. DetachTabCollectionImpl()
+   // moves selection to a remaining tab outside `group_id`, which implicitly
+   // clears `selection_model_.focused_group_` and would cause a subsequent
+@@ -737,7 +739,7 @@ TabStripModel::DetachTabGroupForInsertio
+   return std::make_unique<DetachedTabCollection>(
+       base::WrapUnique(static_cast<tabs::TabGroupTabCollection*>(
+           detached_collection.release())),
+-      active_index_in_collection, false);
++      active_index_in_collection, pinned);
+ }
+ 
+ std::unique_ptr<DetachedTabCollection>
+@@ -843,13 +845,13 @@ gfx::Range TabStripModel::InsertDetached
+     static_cast<tabs::TabModel*>(tab)->OnAddedToModel(this);
+   }
+ 
+-  index = ConstrainInsertionIndex(index, false);
++  index = ConstrainInsertionIndex(index, group->pinned_);
+ 
+   return InsertDetachedCollectionImpl(
+       group_collection, group->active_index_,
+-      base::BindOnce(&TabStripModel::InsertDetachedTabGroupImpl,
+-                     base::Unretained(this),
+-                     std::move(group_collection_unique_ptr), index),
++      base::BindOnce(
++          &TabStripModel::InsertDetachedTabGroupImpl, base::Unretained(this),
++          std::move(group_collection_unique_ptr), index, group->pinned_),
+       base::BindOnce(&TabStripModel::NotifyTabGroupAttached,
+                      base::Unretained(this), group_collection));
+ }
+@@ -1073,11 +1075,12 @@ gfx::Range TabStripModel::InsertDetached
+ 
+ void TabStripModel::InsertDetachedTabGroupImpl(
+     std::unique_ptr<tabs::TabGroupTabCollection> group_collection,
+-    int index) {
++    int index,
++    bool pinned) {
+   group_model_->AddTabGroup(group_collection->GetTabGroup(),
+                             base::PassKey<TabStripModel>());
+   contents_data_->InsertTabCollectionAt(std::move(group_collection), index,
+-                                        false, std::nullopt);
++                                        pinned, std::nullopt);
+   selection_model_.InvalidateListSelectionModel(base::PassKey<TabStripModel>());
+ }
+ 
+@@ -1252,6 +1255,8 @@ void TabStripModel::MoveSelectedTabsTo(
+   const int pinned_tab_count = IndexOfFirstNonPinnedTab();
+   const std::vector<int> pinned_selected_indices = GetSelectedPinnedTabs();
+   const std::vector<int> unpinned_selected_indices = GetSelectedUnpinnedTabs();
++  const bool into_pinned_group =
++      into_group.has_value() && IsGroupPinned(*into_group);
+ 
+   const int last_pinned_index =
+       std::clamp(index + static_cast<int>(pinned_selected_indices.size()) - 1,
+@@ -1261,7 +1266,7 @@ void TabStripModel::MoveSelectedTabsTo(
+   MoveTabsToIndexImpl(
+       pinned_selected_indices,
+       last_pinned_index - static_cast<int>(pinned_selected_indices.size()) + 1,
+-      std::nullopt);
++      into_pinned_group ? into_group : std::nullopt);
+ 
+   const int first_unpinned_index =
+       std::clamp(index + static_cast<int>(pinned_selected_indices.size()),
+@@ -1269,7 +1274,7 @@ void TabStripModel::MoveSelectedTabsTo(
+                  count() - static_cast<int>(unpinned_selected_indices.size()));
+ 
+   MoveTabsToIndexImpl(unpinned_selected_indices, first_unpinned_index,
+-                      into_group);
++                      into_pinned_group ? std::nullopt : into_group);
+ }
+ 
+ void TabStripModel::MoveGroupTo(const tab_groups::TabGroupId& group,
+@@ -1277,13 +1282,18 @@ void TabStripModel::MoveGroupTo(const ta
+   ReentrancyCheck reentrancy_check(&reentrancy_guard_);
+ 
+   CHECK_NE(to_index, kNoTab);
+-  to_index = ConstrainMoveIndex(to_index, false /* pinned tab */);
++  const bool pinned = IsGroupPinned(group);
++  to_index = ConstrainMoveIndex(to_index, pinned);
+ 
+   if (!group_model_) {
+     return;
+   }
+ 
+   const gfx::Range tabs_in_group = group_model_->GetTabGroup(group)->ListTabs();
++  if (pinned) {
++    to_index = std::min(to_index, IndexOfFirstNonPinnedTab() -
++                                      static_cast<int>(tabs_in_group.length()));
++  }
+   if (static_cast<int>(tabs_in_group.start()) == to_index) {
+     return;
+   }
+@@ -1296,7 +1306,17 @@ void TabStripModel::MoveGroupTo(const ta
+                     SplitTabChange::SplitTabRemoveReason::kSplitTabRemoved);
+   }
+ 
+-  MoveGroupToImpl(group, to_index);
++  MoveGroupToImpl(group, to_index, pinned);
++}
++
++void TabStripModel::SetGroupPinned(const tab_groups::TabGroupId& group,
++                                   bool pinned) {
++  ReentrancyCheck reentrancy_check(&reentrancy_guard_);
++
++  if (group_model_ && group_model_->ContainsTabGroup(group)) {
++    SetTabsPinned(group_model_->GetTabGroup(group)->ListTabs().ToIntVector(),
++                  pinned);
++  }
+ }
+ 
+ void TabStripModel::MoveSplitTo(
+@@ -1338,12 +1358,14 @@ void TabStripModel::MoveSplitTo(
+ }
+ 
+ void TabStripModel::MoveGroupToImpl(const tab_groups::TabGroupId& group,
+-                                    int to_index) {
++                                    int to_index,
++                                    bool pinned) {
+   // A group kept alive by a removal lock may not be moved; its holder must
+   // release it first.
+   CHECK(locked_ephemeral_group_ != group);
+   const gfx::Range tabs_in_group = group_model_->GetTabGroup(group)->ListTabs();
+   CHECK_GT(tabs_in_group.length(), 0u);
++  const bool unpins = !pinned && IsGroupPinned(group);
+ 
+   std::vector<int> tab_indices;
+   for (size_t i = tabs_in_group.start(); i < tabs_in_group.end(); ++i) {
+@@ -1358,9 +1380,16 @@ void TabStripModel::MoveGroupToImpl(cons
+       tab_indices, to_index,
+       base::BindOnce(&tabs::TabStripCollection::MoveTabsRecursive,
+                      base::Unretained(contents_data_.get()), tab_indices,
+-                     to_index, std::nullopt, false, kRetainCollectionTypes));
++                     to_index, std::nullopt, pinned, kRetainCollectionTypes));
+ 
+   NotifyTabGroupMoved(group);
++
++  if (unpins) {
++    // Copies of pinned groups are only saved once they leave the pin list.
++    for (TabStripModelObserver& observer : observers_) {
++      observer.OnTabGroupAdded(group);
++    }
++  }
+ }
+ 
+ WebContents* TabStripModel::GetActiveWebContents() const {
+@@ -1653,6 +1682,16 @@ bool TabStripModel::IsGroupCollapsed(
+          group_model()->GetTabGroup(group)->visual_data()->is_collapsed();
+ }
+ 
++bool TabStripModel::IsGroupPinned(const tab_groups::TabGroupId& group) const {
++  if (!group_model_ || !group_model_->ContainsTabGroup(group)) {
++    return false;
++  }
++
++  const tabs::TabInterface* const tab =
++      group_model_->GetTabGroup(group)->GetFirstTab();
++  return tab && tab->IsPinned();
++}
++
+ std::optional<split_tabs::SplitTabId> TabStripModel::GetSplitForTab(
+     int index) const {
+   CHECK(ContainsIndex(index));
+@@ -1944,7 +1983,7 @@ void TabStripModel::AddTab(std::unique_p
+ 
+     // The current active index is our opener. If the tab we are adding is not
+     // in a group, set the group of the tab to that of its opener.
+-    if (!group.has_value()) {
++    if (!group.has_value() && !(GetActiveTab() && GetActiveTab()->IsPinned())) {
+       group = GetTabGroupForTab(active_index());
+     }
+   } else {
+@@ -1968,6 +2007,12 @@ void TabStripModel::AddTab(std::unique_p
+     }
+   }
+ 
++  // Tabs only end up in a pinned group if they're added to it.
++  if (!(add_types & ADD_PINNED) &&
++      !(group.has_value() && IsGroupPinned(*group))) {
++    index = std::max(index, IndexOfFirstNonPinnedTab());
++  }
++
+   // Prevent the tab from being inserted at an index that would make the group
+   // non-contiguous. Most commonly, the new-tab button always attempts to insert
+   // at the end of the tab strip. Extensions can insert at an arbitrary index,
+@@ -1984,8 +2029,9 @@ void TabStripModel::AddTab(std::unique_p
+       group = GetTabGroupForTab(index);
+     }
+ 
+-    // Pinned tabs cannot be added to a group.
+-    if (add_types & ADD_PINNED) {
++    // Pinned tabs cannot be added to an unpinned group.
++    if ((add_types & ADD_PINNED) && group.has_value() &&
++        !IsGroupPinned(*group)) {
+       group = std::nullopt;
+     }
+   } else {
+@@ -2368,6 +2414,7 @@ void TabStripModel::RemoveFromGroupImpl(
+ 
+     tabs::TabInterface* last_tab_in_group = group->GetLastTab();
+     int last_tab_index = GetIndexOfTab(last_tab_in_group);
++    const bool pinned = first_tab_in_group->IsPinned();
+ 
+     // TabGroupTabCollection::SeparateTabsByVisualPosition uses recursive
+     // indices with respect to the group. Transpose the input by subtracting the
+@@ -2385,9 +2432,9 @@ void TabStripModel::RemoveFromGroupImpl(
+     }
+ 
+     MoveTabsAndSetPropertiesImpl(left_of_group, first_tab_index, std::nullopt,
+-                                 false);
++                                 pinned);
+     MoveTabsAndSetPropertiesImpl(right_of_group, last_tab_index + 1,
+-                                 std::nullopt, false);
++                                 std::nullopt, pinned);
+   }
+ }
+ 
+@@ -3357,41 +3404,8 @@ void TabStripModel::ExecuteContextMenuCo
+ 
+       base::RecordAction(UserMetricsAction("TabContextMenu_TogglePinned"));
+ 
+-      std::vector<tabs::TabHandle> tabs = GetTabsForCommand(context_tab);
+-      std::vector<tabs::TabInterface*> tab_ptrs;
+-      tab_ptrs.reserve(tabs.size());
+-      for (const auto& tab : tabs) {
+-        if (tab.Get()) {
+-          tab_ptrs.push_back(tab.Get());
+-        }
+-      }
+-      std::vector<tab_groups::TabGroupId> groups_to_delete =
+-          GetGroupsDestroyedFromRemovingTabs(tab_ptrs);
+-      MarkTabGroupsForClosing(groups_to_delete);
+-
+-      bool pin = WillContextMenuPin(context_tab);
+-
+-      // If there are groups that will be deleted by closing tabs from the
+-      // context menu, confirm the group deletion first, and then perform the
+-      // close, either through the callback provided to confirm, or directly if
+-      // the Confirm is allowing a synchronous delete.
+-      std::vector<int> indices = GetSortedIndicesForTabs(tabs);
+-      base::OnceCallback<void()> callback = base::BindOnce(
+-          [](TabStripModel* model, std::vector<int> indices, bool pin_indices) {
+-            model->SetTabsPinned(indices, pin_indices);
+-          },
+-          base::Unretained(this), indices, pin);
+-
+-      if (pin && !groups_to_delete.empty()) {
+-        // If the delegate returns false for confirming the destroy of groups
+-        // that means that the user needs to make a decision about the
+-        // destruction first. prevent CloseTabs from being called.
+-        return delegate_->OnRemovingAllTabsFromGroups(groups_to_delete,
+-                                                      std::move(callback));
+-      } else {
+-        std::move(callback).Run();
+-      }
+-
++      SetTabsPinned(GetSortedIndicesForTabs(GetTabsForCommand(context_tab)),
++                    WillContextMenuPin(context_tab));
+       break;
+     }
+ 
+@@ -4026,6 +4040,11 @@ void TabStripModel::ExecuteCloseTabsComm
+   std::vector<tab_groups::TabGroupId> groups_to_delete =
+       GetGroupsDestroyedFromRemovingTabs(tabs_to_close);
+ 
++  // Closing pins only hibernates them.
++  std::erase_if(groups_to_delete, [this](const tab_groups::TabGroupId& group) {
++    return IsGroupPinned(group);
++  });
++
+   MarkTabGroupsForClosing(groups_to_delete);
+   // If there are groups that will be deleted by closing tabs from the context
+   // menu, confirm the group deletion first, and then perform the close, either
+@@ -4542,7 +4561,9 @@ int TabStripModel::InsertTabAtImpl(
+   delegate()->WillAddWebContents(tab->GetContents());
+ 
+   const bool active = (add_types & ADD_ACTIVE) != 0 || empty();
+-  const bool pin = (add_types & ADD_PINNED) != 0;
++  const bool pin = group_model_ && group.has_value()
++                       ? IsGroupPinned(*group)
++                       : (add_types & ADD_PINNED) != 0;
+   if (pin && selection_model_.focused_group().has_value()) {
+     had_pinned_tabs_in_focus_session_ = true;
+   }
+@@ -5471,18 +5492,21 @@ void TabStripModel::AddToNewGroupImpl(co
+   contents_data_->CreateTabGroup(std::move(group_collection));
+   selection_model_.InvalidateListSelectionModel(base::PassKey<TabStripModel>());
+ 
++  // A group of only pinned tabs stays pinned.
++  const bool pinned = IsTabPinned(indices.back());
++
+   // Find a destination for the first tab that's not pinned or inside another
+   // group. We will stack the rest of the tabs up to its right.
+   int destination_index = -1;
+   for (int i = indices[0]; i <= count(); i++) {
+     // Grouping at the end of the tabstrip is always valid.
+-    if (!ContainsIndex(i)) {
++    if (!ContainsIndex(i) || (pinned && !IsTabPinned(i))) {
+       destination_index = i;
+       break;
+     }
+ 
+     // Grouping in the middle of pinned tabs is never valid.
+-    if (IsTabPinned(i)) {
++    if (IsTabPinned(i) && !pinned) {
+       continue;
+     }
+ 
+@@ -5497,7 +5521,7 @@ void TabStripModel::AddToNewGroupImpl(co
+     }
+   }
+ 
+-  MoveTabsAndSetPropertiesImpl(indices, destination_index, new_group, false);
++  MoveTabsAndSetPropertiesImpl(indices, destination_index, new_group, pinned);
+ 
+   // Excluding the active tab, deselect all tabs being added to the group.
+   // See crbug.com/40824982 for more info.
+@@ -6164,6 +6188,21 @@ void TabStripModel::SetTabsPinned(std::v
+ 
+     tabs::TabInterface* tab = GetTabAtIndex(index);
+ 
++    // Groups that are pinned or unpinned as a whole stay groups.
++    if (const std::optional<tab_groups::TabGroupId> group = tab->GetGroup()) {
++      const size_t tab_count =
++          group_model_->GetTabGroup(*group)->ListTabs().length();
++      if (i + tab_count <= indices.size() &&
++          GetTabGroupForTab(indices[i + tab_count - 1]) == group) {
++        next_i = i + tab_count;
++        MoveGroupToImpl(*group,
++                        IndexOfFirstNonPinnedTab() -
++                            (pinned ? 0 : static_cast<int>(tab_count)),
++                        pinned);
++        continue;
++      }
++    }
++
+     if (tab->IsSplit()) {
+       tabs::SplitTabCollection* split =
+           contents_data_->GetSplitTabCollection(tab->GetSplit().value());
+--- a/chrome/browser/ui/tabs/tab_strip_model.h
++++ b/chrome/browser/ui/tabs/tab_strip_model.h
+@@ -430,6 +430,10 @@ class TabStripModel {
+   // the position is valid for a group to move to.
+   void MoveGroupTo(const tab_groups::TabGroupId& group, int to_index);
+ 
++  // Moves `group` to the end of the pinned tabs, or to the start of the
++  // unpinned ones.
++  void SetGroupPinned(const tab_groups::TabGroupId& group, bool pinned);
++
+   // Moves all tabs in split with `split_id` to `to_index` with  properties
+   // `pinned` and `group_id`. This has no checks to make sure the position is
+   // valid for a split to move to.
+@@ -529,6 +533,8 @@ class TabStripModel {
+ 
+   bool IsGroupCollapsed(const tab_groups::TabGroupId& group) const;
+ 
++  bool IsGroupPinned(const tab_groups::TabGroupId& group) const;
++
+   // Returns true if the tab at `index` is blocked by a tab modal dialog.
+   bool IsTabBlocked(int index) const;
+ 
+@@ -1163,7 +1169,8 @@ class TabStripModel {
+   // `contents_data_`.
+   void InsertDetachedTabGroupImpl(
+       std::unique_ptr<tabs::TabGroupTabCollection> group_collection,
+-      int index);
++      int index,
++      bool pinned);
+ 
+   // We batch send notifications. This has two benefits:
+   //   1) This allows us to send the minimal number of necessary notifications.
+@@ -1339,7 +1346,9 @@ class TabStripModel {
+   void MaybeDissolveEphemeralGroup(
+       std::optional<tab_groups::TabGroupId> group_id);
+ 
+-  void MoveGroupToImpl(const tab_groups::TabGroupId& group, int to_index);
++  void MoveGroupToImpl(const tab_groups::TabGroupId& group,
++                       int to_index,
++                       bool pinned);
+ 
+   // Adds tabs to existing group `group`. This group must have been initialized
+   // by a previous call to `AddToNewGroupImpl()`.
+--- a/chrome/browser/ui/views/frame/base_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/base_tab_strip_region_view.cc
+@@ -511,8 +511,7 @@ TabDragTarget* BaseTabStripRegionView::G
+   // Tabs are pinned while they are dragged over the pinned tabs.
+   const views::ScrollView* const pinned_tabs_scroll_view =
+       tab_strip_view_->pinned_tabs_scroll_view();
+-  if (!drag_handler_->IsDraggingGroups() &&
+-      pinned_tabs_scroll_view->GetVisible() &&
++  if (pinned_tabs_scroll_view->GetVisible() &&
+       pinned_tabs_scroll_view->GetBoundsInScreen().Contains(point_in_screen)) {
+     return &GetPinnedTabsContainer()->GetTabDragTarget(point_in_screen);
+   }
+--- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
++++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
+@@ -12,6 +12,7 @@
+ #include "chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_collection_node.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_drag_handler.h"
++#include "chrome/browser/ui/views/tabs/common/tab_group_view.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_view.h"
+ #include "content/public/browser/navigation_controller.h"
+@@ -222,6 +223,11 @@ PinnedTabContainerView::GetLinkDropIndex
+ 
+     gfx::Point loc_in_child =
+         views::View::ConvertPointToTarget(this, view, loc_in_container);
++    if (auto* group_view = views::AsViewClass<TabGroupView>(view);
++        group_view && !group_view->IsCollapsed()) {
++      return group_view->GetLinkDropIndex(loc_in_child);
++    }
++
+     constexpr double kDragOverMargins = 0.2;
+     std::optional<DragPositionHint> hint;
+ 
+@@ -246,6 +252,27 @@ PinnedTabContainerView::GetLinkDropIndex
+   return std::nullopt;
+ }
+ 
++DraggedTabsContainer& PinnedTabContainerView::GetTabDragTarget(
++    const gfx::Point& point_in_screen) {
++  if (orientation_ == TabStripOrientation::kHorizontal ||
++      GetDragHandler().IsDraggingGroups()) {
++    return *this;
++  }
++
++  const int y = views::View::ConvertPointFromScreen(this, point_in_screen).y();
++  for (const auto& layout : layout_manager_->target_layout().child_layouts) {
++    auto* const group_view =
++        views::AsViewClass<TabGroupView>(layout.child_view);
++    // The top of the header is left to drops between two groups.
++    if (group_view && !group_view->IsCollapsed() &&
++        y >= layout.bounds.y() + group_view->group_header()->height() / 2 &&
++        y < layout.bounds.bottom()) {
++      return *group_view;
++    }
++  }
++  return *this;
++}
++
+ void PinnedTabContainerView::ResetCollectionNode() {
+   collection_node_ = nullptr;
+ }
+@@ -271,6 +298,8 @@ const TabCollectionNode* PinnedTabContai
+     const views::View& view) const {
+   if (auto* tab_view = views::AsViewClass<TabView>(&view)) {
+     return tab_view->collection_node();
++  } else if (auto* group_view = views::AsViewClass<TabGroupView>(&view)) {
++    return group_view->collection_node();
+   } else if (auto* split_tab_view = views::AsViewClass<SplitTabView>(&view)) {
+     return split_tab_view->collection_node();
+   }
+--- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h
++++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h
+@@ -54,6 +54,10 @@ class PinnedTabContainerView
+   std::optional<BrowserRootView::DropIndex> GetLinkDropIndex(
+       const gfx::Point& loc_in_container);
+ 
++  // DraggedTabsContainer:
++  DraggedTabsContainer& GetTabDragTarget(
++      const gfx::Point& point_in_screen) override;
++
+  private:
+   friend class PinnedTabContainerViewVerticalLayout;
+   friend class PinnedTabContainerViewHorizontalLayout;
+--- a/chrome/browser/ui/views/tabs/common/tab_drag_handler.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_drag_handler.cc
+@@ -222,13 +222,11 @@ TabDragHandler::DragInitData TabDragHand
+           source_node.GetNodeData());
+   CHECK(source_tab);
+ 
+-  std::map<tab_groups::TabGroupId, views::View*> dragged_groups;
+-  if (!source_tab->IsPinned()) {
+-    // A view must be added for each dragged group, in addition to the
+-    // tabs themselves. These must be inserted into `dragged_views` in the
+-    // order they appear within the tab strip.
+-    dragged_groups = GetFullySelectedGroups(selected_tabs);
+-  }
++  // A view must be added for each dragged group, in addition to the
++  // tabs themselves. These must be inserted into `dragged_views` in the
++  // order they appear within the tab strip.
++  std::map<tab_groups::TabGroupId, views::View*> dragged_groups =
++      GetFullySelectedGroups(selected_tabs);
+ 
+   for (tabs::TabInterface* tab : selected_tabs) {
+     // Filter out selections that don't match the pinned state of the latest
+@@ -357,13 +355,12 @@ void TabDragHandler::HandleDraggedTabsIn
+ 
+   // Tabs are pinned as they enter the pinned tabs, and unpinned as they leave
+   // them.
+-  if (!IsDraggingGroups() &&
+-      (node.type() == TabCollectionNode::Type::PINNED ||
+-       node.type() == TabCollectionNode::Type::UNPINNED)) {
+-    helium_pins::SetDraggedTabsPinned(
+-        *tab_strip_model_, drag_session_data.tab_drag_data_,
+-        node.type() == TabCollectionNode::Type::PINNED);
+-  }
++  const bool pinned =
++      node.type() == TabCollectionNode::Type::PINNED ||
++      (node.type() == TabCollectionNode::Type::GROUP &&
++       tab_strip_model_->IsGroupPinned(TabGroupDataFromNode(node).id()));
++  helium_pins::SetDraggedTabsPinned(*tab_strip_model_,
++                                    drag_session_data.tab_drag_data_, pinned);
+ 
+   const TabDragData* source_drag_data =
+       drag_session_data.source_view_drag_data();
+--- a/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.cc
+@@ -1004,7 +1004,8 @@ void TabStripCollectionController::Shift
+     return;
+   }
+ 
+-  if (model_->IsTabPinned(index_of_skipped_over_tab)) {
++  if (model_->IsTabPinned(index_of_skipped_over_tab) !=
++      model_->IsGroupPinned(group)) {
+     return;
+   }
+ 
+--- a/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc
++++ b/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc
+@@ -2449,10 +2449,12 @@ void TabDragController::RevertGroupAt(si
+       drag_data_.tab_drag_data_[drag_index + 1];
+   int target_index = first_tab_in_group.source_model_index.value();
+   if (attached_context_ != source_context_) {
+-    source_context_->GetTabStripModel()->InsertDetachedTabGroupAt(
++    std::unique_ptr<DetachedTabCollection> detached_group =
+         attached_context_->GetTabStripModel()->DetachTabGroupForInsertion(
+-            group_id),
+-        target_index);
++            group_id);
++    detached_group->pinned_ = first_tab_in_group.pinned_at_start;
++    source_context_->GetTabStripModel()->InsertDetachedTabGroupAt(
++        std::move(detached_group), target_index);
+     source_context_->GetTabStripModel()->ChangeTabGroupVisuals(
+         group_id, first_tab_in_group.tab_group_data->group_visual_data);
+     return;
+--- a/chrome/browser/ui/views/tabs/groups/tab_group_editor_bubble_view.cc
++++ b/chrome/browser/ui/views/tabs/groups/tab_group_editor_bubble_view.cc
+@@ -115,6 +115,7 @@
+ #include "ui/views/layout/flex_layout.h"
+ #include "ui/views/layout/flex_layout_types.h"
+ #include "ui/views/layout/layout_types.h"
++#include "ui/views/vector_icons.h"
+ #include "ui/views/view.h"
+ #include "ui/views/view_class_properties.h"
+ #include "ui/views/view_utils.h"
+@@ -597,6 +598,7 @@ void TabGroupEditorBubbleView::RebuildMe
+     if (base::FeatureList::IsEnabled(tabs::kTabGroupHome)) {
+       simple_menu_items_.push_back(AddChildView(BuildHomeButton()));
+     }
++    simple_menu_items_.push_back(AddChildView(BuildPinGroupButton()));
+     simple_menu_items_.push_back(
+         AddChildView(BuildMoveGroupToNewWindowButton()));
+     if (base::FeatureList::IsEnabled(features::kTabGroupsFocusing)) {
+@@ -618,6 +620,7 @@ void TabGroupEditorBubbleView::RebuildMe
+     if (base::FeatureList::IsEnabled(tabs::kTabGroupHome)) {
+       simple_menu_items_.push_back(AddChildView(BuildHomeButton()));
+     }
++    simple_menu_items_.push_back(AddChildView(BuildPinGroupButton()));
+     simple_menu_items_.push_back(
+         AddChildView(BuildMoveGroupToNewWindowButton()));
+ 
+@@ -678,7 +681,8 @@ void TabGroupEditorBubbleView::UpdateMen
+         break;
+       }
+       case TAB_GROUP_HEADER_CXMENU_DELETE_GROUP: {
+-        button->SetVisible(IsGroupSaved() || IsGroupShared());
++        button->SetVisible(IsGroupSaved() || IsGroupShared() ||
++                           browser_->GetTabStripModel()->IsGroupPinned(group_));
+         break;
+       }
+       case TAB_GROUP_HEADER_CXMENU_MOVE_GROUP_TO_NEW_WINDOW: {
+@@ -877,6 +881,23 @@ TabGroupEditorBubbleView::BuildLeaveGrou
+ }
+ 
+ std::unique_ptr<views::LabelButton>
++TabGroupEditorBubbleView::BuildPinGroupButton() {
++  const bool will_pin = !browser_->GetTabStripModel()->IsGroupPinned(group_);
++  return CreateMenuItem(
++      TAB_GROUP_HEADER_CXMENU_PIN_GROUP,
++      l10n_util::GetStringUTF16(will_pin ? IDS_TAB_CXMENU_PIN_TAB
++                                         : IDS_TAB_CXMENU_UNPIN_TAB),
++      base::BindRepeating(&TabGroupEditorBubbleView::PinGroupPressed,
++                          base::Unretained(this)),
++      ui::ImageModel::FromVectorIcon(
++          will_pin ? features::IsRoundedIconsEnabled() ? views::kKeepIcon
++                                                       : views::kPinOldIcon
++          : features::IsRoundedIconsEnabled() ? views::kKeepFilledIcon
++                                              : views::kUnpinOldIcon,
++          ui::kColorMenuIcon, kDefaultIconSize));
++}
++
++std::unique_ptr<views::LabelButton>
+ TabGroupEditorBubbleView::BuildMoveGroupToNewWindowButton() {
+   std::unique_ptr<views::LabelButton> menu_item = CreateMenuItem(
+       TAB_GROUP_HEADER_CXMENU_MOVE_GROUP_TO_NEW_WINDOW,
+@@ -1107,6 +1128,8 @@ void TabGroupEditorBubbleView::DeleteGro
+   std::optional<tab_groups::SavedTabGroup> saved_group =
+       tab_group_service->GetGroup(group_);
+   if (!saved_group) {
++    // Closing pins only unloads them.
++    browser_->GetTabStripModel()->SetGroupPinned(group_, false);
+     return CloseGroupPressed();
+   }
+ 
+@@ -1152,6 +1175,17 @@ void TabGroupEditorBubbleView::LeaveGrou
+ 
+   if (widget) {
+     widget->Close();
++  }
++}
++
++void TabGroupEditorBubbleView::PinGroupPressed() {
++  base::WeakPtr<views::Widget> widget = GetWidget()->GetWeakPtr();
++
++  TabStripModel* const model = browser_->GetTabStripModel();
++  model->SetGroupPinned(group_, !model->IsGroupPinned(group_));
++
++  if (widget) {
++    widget->Close();
+   }
+ }
+ 
+--- a/chrome/browser/ui/views/tabs/groups/tab_group_editor_bubble_view.h
++++ b/chrome/browser/ui/views/tabs/groups/tab_group_editor_bubble_view.h
+@@ -66,6 +66,7 @@ class TabGroupEditorBubbleView : public
+   static constexpr int TAB_GROUP_HEADER_CXMENU_FOCUS_GROUP = 12;
+   static constexpr int TAB_GROUP_HEADER_CXMENU_HOME = 13;
+   static constexpr int TAB_GROUP_HEADER_CXMENU_ASK_GEMINI = 14;
++  static constexpr int TAB_GROUP_HEADER_CXMENU_PIN_GROUP = 15;
+ 
+   // The default size of icons displayed in the tab group editor bubble menu.
+   static constexpr int kDefaultIconSize = 16;
+@@ -142,6 +143,7 @@ class TabGroupEditorBubbleView : public
+   std::unique_ptr<views::LabelButton> BuildCloseGroupButton();
+   std::unique_ptr<views::LabelButton> BuildDeleteGroupButton();
+   std::unique_ptr<views::LabelButton> BuildLeaveGroupButton();
++  std::unique_ptr<views::LabelButton> BuildPinGroupButton();
+   std::unique_ptr<views::LabelButton> BuildMoveGroupToNewWindowButton();
+   std::unique_ptr<views::LabelButton> BuildFocusGroupButton();
+   std::unique_ptr<views::LabelButton> BuildUnfocusGroupButton();
+@@ -157,6 +159,7 @@ class TabGroupEditorBubbleView : public
+   void CloseGroupPressed();
+   void DeleteGroupPressed();
+   void LeaveGroupPressed();
++  void PinGroupPressed();
+   void MoveGroupToNewWindowPressed();
+   void FocusGroupPressed();
+   void UnfocusGroupPressed();
+--- a/components/tabs/impl/pinned_tab_collection.cc
++++ b/components/tabs/impl/pinned_tab_collection.cc
+@@ -8,7 +8,7 @@ namespace tabs {
+ 
+ PinnedTabCollection::PinnedTabCollection()
+     : TabCollection(TabCollection::Type::PINNED,
+-                    {TabCollection::Type::SPLIT},
++                    {TabCollection::Type::SPLIT, TabCollection::Type::GROUP},
+                     /*supports_tabs=*/true) {}
+ 
+ PinnedTabCollection::~PinnedTabCollection() = default;
+--- a/components/tabs/impl/tab_strip_collection.cc
++++ b/components/tabs/impl/tab_strip_collection.cc
+@@ -185,11 +185,11 @@ TabCollection::Position TabStripCollecti
+     bool new_pinned_state) {
+   // Calculate destination collection.
+   TabCollection* dst_collection = nullptr;
+-  if (new_pinned_state) {
+-    dst_collection = pinned_collection_;
+-  } else if (new_group_id.has_value() &&
+-             group_mapping_.contains(new_group_id.value())) {
++  if (new_group_id.has_value() &&
++      group_mapping_.contains(new_group_id.value())) {
+     dst_collection = GetTabGroupCollection(new_group_id.value());
++  } else if (new_pinned_state) {
++    dst_collection = pinned_collection_;
+   } else {
+     dst_collection = unpinned_collection_;
+   }
+@@ -744,10 +744,7 @@ TabCollection::Position TabStripCollecti
+   size_t direct_dst_index;
+   TabCollection* insert_collection = nullptr;
+ 
+-  if (pinned) {
+-    direct_dst_index = pinned_collection_->ToDirectIndex(index);
+-    insert_collection = pinned_collection_;
+-  } else if (group.has_value()) {
++  if (group.has_value()) {
+     TabGroupTabCollection* group_collection =
+         GetTabGroupCollection(group.value());
+     CHECK(group_collection);
+@@ -763,6 +760,9 @@ TabCollection::Position TabStripCollecti
+       direct_dst_index = group_collection->ToDirectIndex(index - offset);
+     }
+     insert_collection = group_collection;
++  } else if (pinned) {
++    direct_dst_index = pinned_collection_->ToDirectIndex(index);
++    insert_collection = pinned_collection_;
+   } else {
+     size_t offset = pinned_collection_->TabCountRecursive();
+     direct_dst_index = unpinned_collection_->ToDirectIndex(index - offset);
+--- a/chrome/browser/ui/browser_tab_strip_model_delegate.cc
++++ b/chrome/browser/ui/browser_tab_strip_model_delegate.cc
+@@ -517,6 +517,11 @@ void BrowserTabStripModelDelegate::Close
+   std::vector<tab_groups::TabGroupId> groups_to_delete =
+       model->GetGroupsDestroyedFromRemovingIndices({tab_index});
+ 
++  // Closing pins only hibernates them.
++  std::erase_if(groups_to_delete, [model](const tab_groups::TabGroupId& group) {
++    return model->IsGroupPinned(group);
++  });
++
+   auto do_close = base::BindOnce(
+       [](base::WeakPtr<BrowserTabStripModelDelegate> delegate,
+          base::WeakPtr<content::WebContents> web_contents,
+--- a/chrome/browser/sessions/session_restore.cc
++++ b/chrome/browser/sessions/session_restore.cc
+@@ -1346,8 +1346,13 @@ class SessionRestoreImpl : public Browse
+       browser->GetTabStripModel()->ChangeTabGroupVisuals(
+           new_tab_group_id, session_tab_group->visual_data);
+ 
+-      ProcessSavedGroup(browser->GetProfile(), new_tab_group_id,
+-                        session_tab_group->saved_guid);
++      // Pinned groups are kept in the pin list, and each window has its own
++      // copy.
++      if (session_tab_group->saved_guid ||
++          !browser->GetTabStripModel()->IsGroupPinned(new_tab_group_id)) {
++        ProcessSavedGroup(browser->GetProfile(), new_tab_group_id,
++                          session_tab_group->saved_guid);
++      }
+     }
+   }
+ 
+--- a/chrome/browser/ui/browser_live_tab_context.cc
++++ b/chrome/browser/ui/browser_live_tab_context.cc
+@@ -424,9 +424,11 @@ sessions::LiveTab* BrowserLiveTabContext
+       // the visual metadata and save it manually.
+       BrowserLiveTabContext::From(browser)->SetVisualDataForGroup(
+           group_id.value(), tab.group_visual_data.value());
+-      tab_group_service->SaveGroup(
+-          tab_groups::SavedTabGroupUtils::CreateSavedTabGroupFromLocalId(
+-              tab.group.value()));
++      if (!tab_strip_model_->IsGroupPinned(group_id.value())) {
++        tab_group_service->SaveGroup(
++            tab_groups::SavedTabGroupUtils::CreateSavedTabGroupFromLocalId(
++                tab.group.value()));
++      }
+     }
+   } else {
+     // Saved groups intentionally bypass deferred restoration and reopen eagerly
