@@ -47,6 +47,10 @@ name="helium-$version-${ARCH}_linux"
 dest="$_build_dir/$name"
 mkdir -p "$dest/locales"
 while read -r file; do
+  # Some Chromium versions use the system XDG tools instead of bundling them.
+  if [[ ( $file == xdg-mime || $file == xdg-settings ) && ! -e $_out_dir/$file ]]; then
+    continue
+  fi
   cp -a "$_out_dir/$file" "$dest/"
 done < package/runtime-files.txt
 cp "$_out_dir"/locales/*.pak "$dest/locales/"
