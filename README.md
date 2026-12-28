@@ -4,7 +4,7 @@ In **Settings → Appearance and behavior → Layout**, select **Vertical** and 
 
 Pinned tabs get full-width rows with titles in a separate **Pinned** section. Turn the switch off to restore Helium’s toolbar and pin grid.
 
-This fork builds [macOS releases](https://github.com/Cufee/helium/releases) for Apple silicon and Intel. It uses a separate profile and checks this repository for signed updates when Helium’s automatic updates are enabled. The downloads below are for the original browser.
+[Linux x86_64 releases](https://github.com/Cufee/helium/releases) · [Pinned upstream revisions](.github/helium.lock.json). The downloads below are for the original browser.
 
 ---
 

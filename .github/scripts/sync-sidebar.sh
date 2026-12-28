@@ -38,7 +38,7 @@ grep -Fxq '<!-- Upstream Helium README -->' README.md
 sed '/^<!-- Upstream Helium README -->$/q' README.md > "$work/header"
 
 git merge --no-ff --no-commit "$release" || git rev-parse --verify MERGE_HEAD
-# A release must not replace the workflows that control signing and publishing.
+# Keep the fork’s publishing workflow under its own control.
 git restore --source=HEAD --staged --worktree -- .github
 git restore --source="$release" --staged --worktree -- README.md patches/series i18n/source.gen.json
 if [[ -n $(git ls-files -u) ]]; then

@@ -5,7 +5,6 @@ set -euo pipefail
 source scripts/shared.sh
 setup_environment
 mkdir -p output
-echo "$GITHUB_RUN_NUMBER" > revision.txt
 if [[ -f checkpoint/src.tar.zst ]]; then
   zstd -dc checkpoint/src.tar.zst | tar -xf - -C build
   rm checkpoint/src.tar.zst
