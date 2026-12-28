@@ -1957,6 +1957,18 @@
     "message": "Pinned"
   },
   {
+    "name": "IDS_HELIUM_SIDEBAR_ALL_TABS",
+    "source": "chrome/app/generated_resources.grd",
+    "context": "Sidebar button that leaves the current workspace and shows all tabs.",
+    "message": "All tabs"
+  },
+  {
+    "name": "IDS_HELIUM_SIDEBAR_NEW_WORKSPACE",
+    "source": "chrome/app/generated_resources.grd",
+    "context": "Sidebar button that creates a tab group and switches to it.",
+    "message": "New workspace"
+  },
+  {
     "name": "IDS_CXMENU_NO_CONTAINER",
     "source": "brave/app/containers_strings.grdp",
     "context": "The label of the 'No container' context menu item, indicating that the tab is not in any container",

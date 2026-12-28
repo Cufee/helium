@@ -499,3 +499,4 @@ helium/ui/layout/sidebar-address-bar.patch
 helium/macos/sidebar-window-controls.patch
 helium/windows/sidebar-window-controls.patch
 helium/ui/layout/sidebar-pins.patch
+helium/ui/layout/sidebar-workspaces.patch
