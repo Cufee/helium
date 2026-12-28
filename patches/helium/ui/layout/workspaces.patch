@@ -450,15 +450,7 @@
  #include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_bottom_container.h"
  #include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_focus_swipe_controller.h"
  #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
-@@ -74,6 +76,7 @@
- #include "ui/views/controls/resize_area.h"
- #include "ui/views/focus/focus_manager.h"
- #include "ui/views/interaction/element_tracker_views.h"
-+#include "ui/views/layout/box_layout_view.h"
- #include "ui/views/layout/delegating_layout_manager.h"
- #include "ui/views/layout/flex_layout.h"
- #include "ui/views/layout/flex_layout_types.h"
-@@ -88,6 +91,7 @@ namespace {
+@@ -88,6 +90,7 @@ namespace {
  constexpr int kResizeAreaWidth = 5;
  constexpr int kCollapsedResizeAreaWidth = 2;
  constexpr int kKeyboardResizeWidth = 50;
@@ -466,25 +458,40 @@
  constexpr int kSnapDistance = 15;
  constexpr int kDefaultWidthSnapDistance = 6;
  
-@@ -163,6 +167,17 @@ VerticalTabStripRegionView::VerticalTabS
+@@ -157,12 +160,32 @@ VerticalTabStripRegionView::VerticalTabS
+   // --------------
+   // Views that go into the content area below
+ 
++  helium::WorkspaceHeading* workspace_heading = nullptr;
++  if (helium::WorkspaceController::From(browser_view->browser())) {
++    workspace_heading = content_area_view_->AddChildView(
++        std::make_unique<helium::WorkspaceHeading>(browser_view->browser()));
++    workspace_heading->SetProperty(
++        views::kMarginsKey,
++        gfx::Insets::VH(
++            kWorkspaceHeadingMargin,
++            GetLayoutConstant(
++                LayoutConstant::kVerticalTabStripHorizontalPadding)));
++  }
++
+   gemini_button_ =
+       content_area_view_->AddChildView(std::make_unique<views::View>());
+ 
    // Views that go into the content area above
    // --------------
  
-+  if (helium::WorkspaceController::From(browser_view->browser())) {
++  if (workspace_heading) {
 +    workspace_switcher_ =
 +        AddChildView(std::make_unique<helium::WorkspaceSwitcher>(
 +            browser_view->browser(),
-+            base::BindRepeating(
-+                [](VerticalTabStripRegionView* view) {
-+                  view->workspace_heading_->ShowEditor();
-+                },
-+                base::Unretained(this))));
++            base::BindRepeating(&helium::WorkspaceHeading::ShowEditor,
++                                base::Unretained(workspace_heading))));
 +  }
 +
    resize_area_ = AddChildView(std::make_unique<views::ResizeArea>(this));
    resize_area_->SetProperty(views::kViewIgnoredByLayoutKey, true);
    resize_area_->SetFocusBehavior(views::View::FocusBehavior::ACCESSIBLE_ONLY);
-@@ -190,10 +205,8 @@ VerticalTabStripRegionView::VerticalTabS
+@@ -190,10 +213,8 @@ VerticalTabStripRegionView::VerticalTabS
        kExpandOnHoverShadowElevation, kExpandOnHoverShadowAlpha));
    shadow_frame_->SetProperty(views::kViewIgnoredByLayoutKey, true);
  
@@ -497,7 +504,7 @@
  
    SetNotifyEnterExitOnChild(true);
    UpdateInteriorMargin();
-@@ -318,7 +331,9 @@ bool VerticalTabStripRegionView::IsPosit
+@@ -318,7 +339,9 @@ bool VerticalTabStripRegionView::IsPosit
          }
        }
      } else if (IsHitInView(child, point)) {
@@ -508,7 +515,7 @@
      }
    }
  
-@@ -449,6 +464,24 @@ views::ProposedLayout VerticalTabStripRe
+@@ -449,6 +472,24 @@ views::ProposedLayout VerticalTabStripRe
    if (blending_with_organizer_tray) {
      available.set_width(blend_target_width);
    }
@@ -533,35 +540,7 @@
    layout.child_layouts.push_back(
        {.child_view = content_area_view_.get(),
         .visible = organizer_panel_show_percent_ < 1.0,
-@@ -859,8 +892,18 @@ void VerticalTabStripRegionView::AddTabS
-               &VerticalTabStripRegionView::RecordNewTabButtonPressed,
-               base::Unretained(this)));
-   bottom_button_container_ = bottom_button_container.get();
-+
-+  auto new_tab_container = std::make_unique<views::BoxLayoutView>();
-+  new_tab_container->SetOrientation(views::LayoutOrientation::kVertical);
-+  if (workspace_switcher_) {
-+    workspace_heading_ = new_tab_container->AddChildView(
-+        std::make_unique<helium::WorkspaceHeading>(browser_view()->browser()));
-+    workspace_heading_->SetProperty(
-+        views::kMarginsKey, gfx::Insets::VH(kWorkspaceHeadingMargin, 0));
-+  }
-+  new_tab_container->AddChildView(std::move(bottom_button_container));
-   views::AsViewClass<TabStripView>(view.get())
--      ->AddNewTabContainer(std::move(bottom_button_container));
-+      ->AddNewTabContainer(std::move(new_tab_container));
- 
-   content_area_view_->AddChildViewAt(
-       std::move(view), *content_area_view_->GetIndexOf(gemini_button_));
-@@ -895,6 +938,7 @@ std::unique_ptr<views::View> VerticalTab
-   ResetExpandOnHoverTimers();
-   is_expanded_on_hover_ = false;
-   bottom_button_container_ = nullptr;
-+  workspace_heading_ = nullptr;
-   return BaseTabStripRegionView::RemoveTabStripView(view);
- }
- 
-@@ -960,9 +1004,7 @@ gfx::Rect VerticalTabStripRegionView::Ge
+@@ -960,9 +1001,7 @@ gfx::Rect VerticalTabStripRegionView::Ge
    // tab strip's max size, saving space for the padding.
    gfx::Rect tab_strip_draggable_bounds = tab_strip_view()->GetBoundsInScreen();
    tab_strip_draggable_bounds.set_height(
@@ -574,24 +553,22 @@
  }
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
-@@ -40,6 +40,11 @@ class VerticalTabStripBottomContainer;
+@@ -40,6 +40,10 @@ class VerticalTabStripBottomContainer;
  class VerticalTabStripFocusSwipeController;
  class ShadowFrameView;
  
 +namespace helium {
-+class WorkspaceHeading;
 +class WorkspaceSwitcher;
 +}  // namespace helium
 +
  namespace tabs {
  class VerticalTabStripStateController;
  }  // namespace tabs
-@@ -244,6 +249,9 @@ class VerticalTabStripRegionView final
+@@ -244,6 +248,8 @@ class VerticalTabStripRegionView final
    gfx::Insets interior_margin_;
  
    raw_ptr<VerticalTabStripBottomContainer> bottom_button_container_ = nullptr;
 +  // Null in windows without workspaces.
-+  raw_ptr<helium::WorkspaceHeading> workspace_heading_ = nullptr;
 +  raw_ptr<helium::WorkspaceSwitcher> workspace_switcher_ = nullptr;
    raw_ptr<views::View> gemini_button_ = nullptr;
    raw_ptr<views::ResizeArea> resize_area_ = nullptr;
