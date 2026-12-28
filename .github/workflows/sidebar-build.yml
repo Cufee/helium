@@ -95,9 +95,14 @@ jobs:
           SCCACHE_IDLE_TIMEOUT: '0'
           FAIL_LIMIT: ${{ (inputs.tag || github.job == 'warm_base') && '1' || '0' }}
         run: |
+          AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID//[[:space:]]/}
+          AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY//[[:space:]]/}
+          SCCACHE_ENDPOINT=${SCCACHE_ENDPOINT//[[:space:]]/}
+          SCCACHE_ENDPOINT=${SCCACHE_ENDPOINT%/}
+          SCCACHE_ENDPOINT=${SCCACHE_ENDPOINT%/"$SCCACHE_BUCKET"}
           : "${AWS_ACCESS_KEY_ID:?Missing R2 access key}" "${AWS_SECRET_ACCESS_KEY:?Missing R2 secret key}"
-          [[ $SCCACHE_ENDPOINT =~ ^https://[a-f0-9]{32}(\.(eu|us|fedramp))?\.r2\.cloudflarestorage\.com/?$ ]] || { echo 'Invalid R2 S3 endpoint'; exit 1; }
-          export SCCACHE_ENDPOINT="${SCCACHE_ENDPOINT%/}"
+          [[ $SCCACHE_ENDPOINT =~ ^https://[a-f0-9]{32}(\.(eu|us|fedramp))?\.r2\.cloudflarestorage\.com$ ]] || { echo 'Invalid R2 S3 endpoint'; exit 1; }
+          printf '::add-mask::%s\n' "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY" "$SCCACHE_ENDPOINT"
           if [[ $OS == macos ]]; then
             bash build-sidebar.sh "$ARCH"
           else
