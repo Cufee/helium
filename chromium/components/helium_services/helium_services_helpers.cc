@@ -28,12 +28,14 @@ namespace helium {
 #endif
 
 #if defined(UPDATES_SUPPORTED)
-constexpr std::string_view kUpdateBaseUrl = "https://updates.helium.computer/";
-constexpr const char kUpdatePath[] =
 #if BUILDFLAG(IS_MAC)
-    "mac/appcast-" CPU_ARCH_STR ".xml";
+constexpr char kUpdateUrl[] =
+    "https://github.com/Cufee/helium/releases/latest/download/appcast-"
+    CPU_ARCH_STR ".xml";
+constexpr char kUpdatePath[] = "mac/appcast-" CPU_ARCH_STR ".xml";
 #elif BUILDFLAG(IS_WIN)
-    "win/appcast.xml";
+constexpr char kUpdateUrl[] = "https://updates.helium.computer/win/appcast.xml";
+constexpr char kUpdatePath[] = "win/appcast.xml";
 #endif
 
 // Duplicated from helium_flag_choices.h to avoid importing it.
@@ -155,12 +157,11 @@ GURL GetBrowserUpdateURL(const PrefService& prefs) {
 
 #if defined(UPDATES_SUPPORTED)
   const auto* command_line = base::CommandLine::ForCurrentProcess();
-  std::string baseUrl(kUpdateBaseUrl);
   if (command_line->HasSwitch(helium::kUpdateServerUrlCommandLine)) {
-    baseUrl =
-        command_line->GetSwitchValueASCII(helium::kUpdateServerUrlCommandLine);
+    return GURL(command_line->GetSwitchValueASCII(kUpdateServerUrlCommandLine))
+        .Resolve(kUpdatePath);
   }
-  return GURL(baseUrl).Resolve(kUpdatePath);
+  return GURL(kUpdateUrl);
 #else
   return GetDummyURL();
 #endif
