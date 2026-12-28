@@ -1,0 +1,915 @@
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -6811,6 +6811,20 @@ Keep your key file in a safe place. You
+         Unknown
+       </message>
+ 
++      <!-- Helium workspaces -->
++      <message name="IDS_HELIUM_WORKSPACE_FIRST_NAME" desc="Name of the workspace that exists by default. Workspaces divide the tabs of a window.">
++        Workspace
++      </message>
++      <message name="IDS_HELIUM_WORKSPACE_DEFAULT_NAME" desc="Name of a new workspace until the user changes it.">
++        Workspace <ph name="NUMBER">$1<ex>2</ex></ph>
++      </message>
++      <message name="IDS_HELIUM_WORKSPACE_NEW" desc="Tooltip of the button in the sidebar that adds a workspace.">
++        New workspace
++      </message>
++      <message name="IDS_HELIUM_WORKSPACE_NAME_LABEL" desc="Label of the text field for the name of a workspace.">
++        Name
++      </message>
++
+       <!-- Helium Widevine prompt -->
+       <message name="IDS_HELIUM_DRM_INSTALL_FRAGMENT" desc="First DRM permission request following the site name">
+         Install Widevine to play protected content
+@@ -11809,6 +11823,9 @@ Check your passwords anytime in <ph name
+         <message name="IDS_TAB_CXMENU_USE_CURRENT_URL_AS_PINNED_URL" desc="The label of the Tab context menu item that makes the current URL of a pinned tab the URL it returns to.">
+           Use current URL as pinned URL
+         </message>
++        <message name="IDS_TAB_CXMENU_MOVE_TO_WORKSPACE" desc="The label of the Tab context menu item with a submenu of the workspaces to move the tab to.">
++          Move to workspace
++        </message>
+         <message name="IDS_TAB_CXMENU_COPY_URL" desc="The label of the 'Copy URL' Tab context menu item.">
+           Copy URL
+         </message>
+@@ -11966,6 +11983,9 @@ Check your passwords anytime in <ph name
+         <message name="IDS_TAB_CXMENU_USE_CURRENT_URL_AS_PINNED_URL" desc="In Title Case: The label of the Tab context menu item that makes the current URL of a pinned tab the URL it returns to.">
+           Use Current URL as Pinned URL
+         </message>
++        <message name="IDS_TAB_CXMENU_MOVE_TO_WORKSPACE" desc="In Title Case: The label of the Tab context menu item with a submenu of the workspaces to move the tab to.">
++          Move to Workspace
++        </message>
+         <message name="IDS_TAB_CXMENU_COPY_URL" desc="In Title Case: The label of the 'Copy URL' Tab context menu item.">
+           Copy URL
+         </message>
+--- a/chrome/browser/sessions/session_service_base.cc
++++ b/chrome/browser/sessions/session_service_base.cc
+@@ -34,6 +34,7 @@
+ #include "chrome/browser/ui/startup/startup_browser_creator.h"
+ #include "chrome/browser/ui/tabs/features.h"
+ #include "chrome/browser/ui/tabs/helium_pins_tab_controller.h"
++#include "chrome/browser/ui/tabs/helium_workspaces.h"
+ #include "chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_utils.h"
+ #include "chrome/browser/ui/tabs/tab_group_model.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+@@ -684,6 +685,12 @@ void SessionServiceBase::BuildCommandsFo
+     }
+   }
+ 
++  for (const auto& [key, value] :
++       helium::WorkspaceTabController::GetSessionExtraData(tab)) {
++    command_storage_manager()->AppendRebuildCommand(
++        sessions::CreateAddTabExtraDataCommand(session_id, key, value));
++  }
++
+   // Record the association between the sessionStorage namespace and the tab.
+   content::SessionStorageNamespaceHandle* session_storage_namespace =
+       tab->GetController().GetDefaultSessionStorageNamespace();
+--- a/chrome/browser/ui/browser_commands.cc
++++ b/chrome/browser/ui/browser_commands.cc
+@@ -117,6 +117,7 @@
+ #include "chrome/browser/ui/tabs/back_to_opener/back_to_opener_controller.h"
+ #include "chrome/browser/ui/tabs/features.h"
+ #include "chrome/browser/ui/tabs/helium_pins_util.h"
++#include "chrome/browser/ui/tabs/helium_workspaces.h"
+ #include "chrome/browser/ui/tabs/new_tab_grouping_user_data.h"
+ #include "chrome/browser/ui/tabs/organizer/organizer_panel_controller.h"
+ #include "chrome/browser/ui/tabs/organizer/organizer_panel_utils.h"
+@@ -562,7 +563,7 @@ tabs::TabInterface* GetMruTab(BrowserWin
+   base::Time max_time = base::Time::Min();
+ 
+   for (tabs::TabInterface* tab : *browser->GetTabStripModel()) {
+-    if (tab->IsActivated()) {
++    if (tab->IsActivated() || helium::IsInHiddenWorkspace(tab)) {
+       continue;
+     }
+     auto* lifecycle_unit =
+@@ -605,6 +606,10 @@ bool IsTabSelectable(
+     return false;
+   }
+ 
++  if (helium::IsInHiddenWorkspace(tab)) {
++    return false;
++  }
++
+   // Do not select the tab if it is not part of the focused state.
+   if (focused_group.has_value() &&
+       !tabs::TabStripModelSelectionState::IsTabValidInFocusedGroup(
+--- a/chrome/browser/ui/browser_live_tab_context.cc
++++ b/chrome/browser/ui/browser_live_tab_context.cc
+@@ -33,6 +33,7 @@
+ #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+ #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
+ #include "chrome/browser/ui/tabs/helium_pins_tab_controller.h"
++#include "chrome/browser/ui/tabs/helium_workspaces.h"
+ #include "chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_utils.h"
+ #include "chrome/browser/ui/tabs/tab_group_model.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+@@ -215,6 +216,8 @@ std::map<std::string, std::string> Brows
+   }
+   extra_data.merge(helium_pins::HeliumPinsTabController::GetSessionExtraData(
+       tab->GetContents()));
++  extra_data.merge(
++      helium::WorkspaceTabController::GetSessionExtraData(tab->GetContents()));
+ 
+   return extra_data;
+ }
+--- a/chrome/browser/ui/browser_tabrestore.cc
++++ b/chrome/browser/ui/browser_tabrestore.cc
+@@ -23,6 +23,7 @@
+ #include "chrome/browser/ui/send_tab_to_self/send_tab_to_self_activation_tracker.h"
+ #include "chrome/browser/ui/tab_ui_helper.h"
+ #include "chrome/browser/ui/tabs/helium_pins_tab_controller.h"
++#include "chrome/browser/ui/tabs/helium_workspaces.h"
+ #include "chrome/browser/ui/tabs/public/tab_features.h"
+ #include "chrome/browser/ui/tabs/tab_enums.h"
+ #include "chrome/browser/ui/tabs/tab_group_model.h"
+@@ -118,6 +119,8 @@ std::unique_ptr<WebContents> CreateResto
+       web_contents.get(), extra_data);
+   helium_pins::HeliumPinsTabController::StashRestoredState(web_contents.get(),
+                                                            extra_data);
++  helium::WorkspaceTabController::StashRestoredState(web_contents.get(),
++                                                     extra_data);
+ 
+   std::vector<std::unique_ptr<NavigationEntry>> entries =
+       ContentSerializedNavigationBuilder::ToNavigationEntries(
+--- a/chrome/browser/ui/browser_window/internal/browser_window_features.cc
++++ b/chrome/browser/ui/browser_window/internal/browser_window_features.cc
+@@ -94,6 +94,7 @@
+ #include "chrome/browser/ui/side_panel/side_panel_registry.h"
+ #include "chrome/browser/ui/signin/signin_view_controller.h"
+ #include "chrome/browser/ui/sync/browser_synced_window_delegate.h"
++#include "chrome/browser/ui/tabs/helium_workspaces.h"
+ #include "chrome/browser/ui/tabs/organizer/organizer_panel_controller.h"
+ #include "chrome/browser/ui/tabs/organizer/organizer_panel_utils.h"
+ #include "chrome/browser/ui/tabs/saved_tab_groups/most_recent_shared_tab_update_store.h"
+@@ -635,6 +636,11 @@ void BrowserWindowFeatures::Init(Browser
+     helium_layout_state_controller_ =
+         GetUserDataFactory().CreateInstance<HeliumLayoutStateController>(
+             *browser, browser, profile->GetPrefs());
++    if (!profile->IsOffTheRecord()) {
++      helium_workspace_controller_ =
++          GetUserDataFactory().CreateInstance<helium::WorkspaceController>(
++              *browser, *browser);
++    }
+ 
+     vertical_tab_strip_state_controller_ =
+         GetUserDataFactory()
+--- a/chrome/browser/ui/browser_window/public/browser_window_features.h
++++ b/chrome/browser/ui/browser_window/public/browser_window_features.h
+@@ -187,6 +187,10 @@ class ExtensionBrowserWindowHelper;
+ class ExtensionSidePanelManager;
+ }  // namespace extensions
+ 
++namespace helium {
++class WorkspaceController;
++}  // namespace helium
++
+ namespace glic {
+ class GlicIphController;
+ class GlicSplitButtonController;
+@@ -466,6 +470,7 @@ class BrowserWindowFeatures {
+   std::unique_ptr<TabGroupFocusIphController> tab_group_focus_iph_controller_;
+   std::unique_ptr<VerticalTabIphController> vertical_tab_iph_controller_;
+   std::unique_ptr<HeliumLayoutStateController> helium_layout_state_controller_;
++  std::unique_ptr<helium::WorkspaceController> helium_workspace_controller_;
+ 
+   std::unique_ptr<tabs::VerticalTabStripStateController>
+       vertical_tab_strip_state_controller_;
+--- a/chrome/browser/ui/tabs/BUILD.gn
++++ b/chrome/browser/ui/tabs/BUILD.gn
+@@ -442,6 +442,7 @@ if (!is_android) {
+       "helium_pins_service.h",
+       "helium_pins_tab_controller.h",
+       "helium_pins_util.h",
++      "helium_workspaces.h",
+       "horizontal_tab_strip_metrics.h",
+       "hover_tab_selector.h",
+       "new_tab_grouping_user_data.h",
+@@ -519,6 +520,7 @@ if (!is_android) {
+       "helium_pins_service.cc",
+       "helium_pins_tab_controller.cc",
+       "helium_pins_util.cc",
++      "helium_workspaces.cc",
+       "horizontal_tab_strip_metrics.cc",
+       "hover_tab_selector.cc",
+       "other_device_tabs_sub_menu_model.cc",
+--- a/chrome/browser/ui/tabs/public/tab_features.h
++++ b/chrome/browser/ui/tabs/public/tab_features.h
+@@ -127,6 +127,10 @@ namespace back_to_opener {
+ class BackToOpenerController;
+ }  // namespace back_to_opener
+ 
++namespace helium {
++class WorkspaceTabController;
++}  // namespace helium
++
+ namespace helium_pins {
+ class HeliumPinsTabController;
+ }  // namespace helium_pins
+@@ -742,6 +746,9 @@ class TabFeatures {
+   std::unique_ptr<back_to_opener::BackToOpenerController>
+       back_to_opener_controller_;
+ 
++  std::unique_ptr<helium::WorkspaceTabController>
++      helium_workspace_tab_controller_;
++
+   std::unique_ptr<helium_pins::HeliumPinsTabController>
+       helium_pins_tab_controller_;
+ 
+--- a/chrome/browser/ui/tabs/tab_features.cc
++++ b/chrome/browser/ui/tabs/tab_features.cc
+@@ -170,6 +170,7 @@
+ #include "chrome/browser/ui/tabs/alert/tab_alert_controller.h"
+ #include "chrome/browser/ui/tabs/back_to_opener/back_to_opener_controller.h"
+ #include "chrome/browser/ui/tabs/helium_pins_tab_controller.h"
++#include "chrome/browser/ui/tabs/helium_workspaces.h"
+ #include "chrome/browser/ui/tabs/inactive_window_mouse_event_controller.h"
+ #include "chrome/browser/ui/tabs/page_context_eligibility_helper.h"
+ #include "chrome/browser/ui/tabs/public/tab_dialog_manager.h"
+@@ -1062,6 +1063,10 @@ void TabFeatures::Init(TabInterface& tab
+             .CreateInstance<back_to_opener::BackToOpenerController>(tab, tab);
+   }
+ 
++  helium_workspace_tab_controller_ =
++      GetUserDataFactory().CreateInstance<helium::WorkspaceTabController>(tab,
++                                                                          tab);
++
+   // Created for all tabs, since any tab can become a persistent pin.
+   helium_pins_tab_controller_ =
+       GetUserDataFactory().CreateInstance<helium_pins::HeliumPinsTabController>(
+--- a/chrome/browser/ui/tabs/tab_menu_model.cc
++++ b/chrome/browser/ui/tabs/tab_menu_model.cc
+@@ -7,12 +7,15 @@
+ #include <algorithm>
+ #include <memory>
+ #include <optional>
++#include <utility>
++#include <vector>
+ 
+ #include "base/command_line.h"
+ #include "base/containers/flat_set.h"
+ #include "base/feature_list.h"
+ #include "base/functional/bind.h"
+ #include "base/i18n/rtl.h"
++#include "base/memory/raw_ref.h"
+ #include "base/metrics/user_metrics.h"
+ #include "build/build_config.h"
+ #include "chrome/app/chrome_command_ids.h"
+@@ -38,6 +41,7 @@
+ #include "chrome/browser/ui/tabs/features.h"
+ #include "chrome/browser/ui/tabs/glic_tab_sub_menu_model.h"
+ #include "chrome/browser/ui/tabs/helium_pins_util.h"
++#include "chrome/browser/ui/tabs/helium_workspaces.h"
+ #include "chrome/browser/ui/tabs/split_tab_menu_model.h"
+ #include "chrome/browser/ui/tabs/split_tab_mute_menu_model.h"
+ #include "chrome/browser/ui/tabs/split_tab_swap_menu_model.h"
+@@ -79,7 +83,41 @@ using base::UserMetricsAction;
+ 
+ namespace {
+ constexpr int kTabMenuIconSize = 16;
+-}
++
++// Lists the workspaces to move the menu's tabs to.
++class MoveToWorkspaceMenuModel : public ui::SimpleMenuModel,
++                                 public ui::SimpleMenuModel::Delegate {
++ public:
++  MoveToWorkspaceMenuModel(helium::WorkspaceController& controller,
++                           std::vector<tabs::TabHandle> tabs)
++      : ui::SimpleMenuModel(this),
++        controller_(controller),
++        tabs_(std::move(tabs)) {
++    for (const helium::Workspace& workspace : controller.workspaces()) {
++      AddItemWithIcon(kMinCommandId + GetItemCount(), workspace.name,
++                      ui::ImageModel::FromVectorIcon(
++                          helium::GetWorkspaceIcon(workspace.icon),
++                          ui::kColorMenuIcon, kTabMenuIconSize));
++    }
++  }
++
++  // ui::SimpleMenuModel::Delegate:
++  bool IsCommandIdEnabled(int command_id) const override {
++    return static_cast<size_t>(command_id - kMinCommandId) !=
++           controller_->active_index();
++  }
++  void ExecuteCommand(int command_id, int event_flags) override {
++    controller_->MoveTabs(tabs_, command_id - kMinCommandId);
++  }
++
++ private:
++  // Follows the IDs in ExistingBaseSubMenuModel.
++  static constexpr int kMinCommandId = 2101;
++
++  const raw_ref<helium::WorkspaceController> controller_;
++  const std::vector<tabs::TabHandle> tabs_;
++};
++}  // namespace
+ 
+ DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(TabMenuModel, kAddANoteTabMenuItem);
+ DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(TabMenuModel, kSplitTabsMenuItem);
+@@ -534,6 +572,17 @@ void TabMenuModel::Build(tabs::TabHandle
+                            containers_menu_->model());
+   }
+ 
++  auto* const workspaces = helium::WorkspaceController::From(
++      context_tab_ptr->GetBrowserWindowInterface());
++  if (workspaces && workspaces->IsEnabled() &&
++      workspaces->workspaces().size() > 1 && !context_tab_ptr->IsPinned()) {
++    move_to_workspace_submenu_ =
++        std::make_unique<MoveToWorkspaceMenuModel>(*workspaces, tabs);
++    AddSubMenuWithStringId(TabStripModel::CommandMoveToWorkspace,
++                           IDS_TAB_CXMENU_MOVE_TO_WORKSPACE,
++                           move_to_workspace_submenu_.get());
++  }
++
+   AddSeparator(ui::NORMAL_SEPARATOR);
+   AddItemWithStringId(TabStripModel::CommandCopyURL,
+                       num_tabs == 1 ? IDS_TAB_CXMENU_COPY_URL
+--- a/chrome/browser/ui/tabs/tab_menu_model.h
++++ b/chrome/browser/ui/tabs/tab_menu_model.h
+@@ -113,6 +113,7 @@ class TabMenuModel : public ui::SimpleMe
+   std::unique_ptr<ui::SimpleMenuModel> contextual_tasks_tab_sub_menu_model_;
+   std::unique_ptr<ui::SimpleMenuModel> send_tab_to_self_submenu_;
+   std::unique_ptr<containers::ContainersOpenMenu> containers_menu_;
++  std::unique_ptr<ui::SimpleMenuModel> move_to_workspace_submenu_;
+ 
+   // `tab_strip_` needs to outlive this class.
+   raw_ptr<TabStripModel> tab_strip_;
+--- a/chrome/browser/ui/tabs/tab_strip_model.cc
++++ b/chrome/browser/ui/tabs/tab_strip_model.cc
+@@ -65,6 +65,7 @@
+ #include "chrome/browser/ui/tab_ui_helper.h"
+ #include "chrome/browser/ui/tabs/alert/tab_alert_controller.h"
+ #include "chrome/browser/ui/tabs/helium_pins_util.h"
++#include "chrome/browser/ui/tabs/helium_workspaces.h"
+ #include "chrome/browser/ui/tabs/split_tab_metrics.h"
+ #include "chrome/browser/ui/tabs/tab_change_type.h"
+ #include "chrome/browser/ui/tabs/tab_close_types_data.h"
+@@ -245,6 +246,7 @@ bool ShouldActivateWindowForContextMenuC
+     case TabStripModel::CommandReturnToPinnedUrl:
+     case TabStripModel::CommandUseCurrentUrlAsPinnedUrl:
+     case TabStripModel::CommandOpenInContainer:
++    case TabStripModel::CommandMoveToWorkspace:
+       return true;
+   }
+ }
+@@ -1478,6 +1480,7 @@ void TabStripModel::CloseAllTabsInGroup(
+   for (int index = 0; index < count() && !has_replacement; ++index) {
+     has_replacement = (index < static_cast<int>(group_range.start()) ||
+                        index >= static_cast<int>(group_range.end())) &&
++                      !helium::IsInHiddenWorkspace(GetTabAtIndex(index)) &&
+                       !helium_pins::WouldShowHibernatedPin(*this, index);
+   }
+   if (!has_replacement) {
+@@ -1638,7 +1641,8 @@ bool TabStripModel::IsTabPinned(int inde
+ 
+ bool TabStripModel::IsTabCollapsed(int index) const {
+   std::optional<tab_groups::TabGroupId> group = GetTabGroupForTab(index);
+-  return group.has_value() && IsGroupCollapsed(group.value());
++  return (group.has_value() && IsGroupCollapsed(group.value())) ||
++         helium::IsInHiddenWorkspace(GetTabAtIndex(index));
+ }
+ 
+ bool TabStripModel::IsGroupCollapsed(
+@@ -3179,6 +3183,7 @@ bool TabStripModel::IsContextMenuCommand
+ 
+     case CommandToggleVertical:
+     case CommandOpenInContainer:
++    case CommandMoveToWorkspace:
+       return true;
+   }
+   SCOPED_CRASH_KEY_NUMBER("TabStripModel", "command_id", command_id);
+@@ -3442,6 +3447,10 @@ void TabStripModel::ExecuteContextMenuCo
+       // Its submenu's items open the tabs.
+       break;
+ 
++    case CommandMoveToWorkspace:
++      // Its submenu's items move the tabs.
++      break;
++
+     case CommandToggleTabMuted: {
+       const bool mute = WillContextMenuMuteTabs(context_tab);
+       for (tabs::TabHandle tab : GetTabsForCommand(context_tab)) {
+@@ -4277,7 +4286,9 @@ std::optional<int> TabStripModel::GetNex
+   CHECK(group_model()->ContainsTabGroup(collapsing_group));
+   gfx::Range group_tab_indices =
+       group_model()->GetTabGroup(collapsing_group)->ListTabs();
+-  return GetNextExpandedActiveTab(group_tab_indices, [](int) { return true; });
++  return GetNextExpandedActiveTab(group_tab_indices, [this](int index) {
++    return !helium::IsInHiddenWorkspace(GetTabAtIndex(index));
++  });
+ }
+ 
+ void TabStripModel::ForgetAllOpeners() {
+@@ -4437,7 +4448,8 @@ std::vector<tabs::TabHandle> TabStripMod
+       continue;
+     }
+ 
+-    if (tab == invoked_tab || tab->IsPinned()) {
++    if (tab == invoked_tab || tab->IsPinned() ||
++        helium::IsInHiddenWorkspace(tab)) {
+       continue;
+     }
+ 
+--- a/chrome/browser/ui/tabs/tab_strip_prefs.cc
++++ b/chrome/browser/ui/tabs/tab_strip_prefs.cc
+@@ -39,6 +39,7 @@ void RegisterProfilePrefs(user_prefs::Pr
+       prefs::kHeliumLayout, std::to_underlying(HeliumLayoutType::kVertical));
+   registry->RegisterBooleanPref(prefs::kHeliumToolbarInSidebar, true);
+   registry->RegisterBooleanPref(prefs::kHeliumVerticalRightAligned, false);
++  registry->RegisterListPref(prefs::kHeliumWorkspaces);
+   registry->RegisterBooleanPref(prefs::kHeliumZenMode, false);
+   registry->RegisterBooleanPref(prefs::kHeliumZenModeSidebarPinned, false);
+   registry->RegisterBooleanPref(prefs::kHeliumZenModeTopChromePinned, false);
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -28,6 +28,7 @@
+ #include "chrome/browser/ui/layout_constants.h"
+ #include "chrome/browser/ui/omnibox/omnibox_tab_helper.h"
+ #include "chrome/browser/ui/tabs/features.h"
++#include "chrome/browser/ui/tabs/helium_workspaces.h"
+ #include "chrome/browser/ui/tabs/hover_tab_selector.h"
+ #include "chrome/browser/ui/tabs/organizer/organizer_panel_utils.h"
+ #include "chrome/browser/ui/tabs/tab_group_model.h"
+@@ -35,10 +36,10 @@
+ #include "chrome/browser/ui/tabs/vertical_tab_strip_state.h"
+ #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
+ #include "chrome/browser/ui/ui_features.h"
++#include "chrome/browser/ui/view_ids.h"
+ #include "chrome/browser/ui/views/animations/tab_strip_animations.h"
+ #include "chrome/browser/ui/views/frame/base_tab_strip_region_view.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
+-#include "chrome/browser/ui/view_ids.h"
+ #include "chrome/browser/ui/views/frame/custom_corners_background.h"
+ #include "chrome/browser/ui/views/frame/frame_separator.h"
+ #include "chrome/browser/ui/views/frame/safe_invoke/safe_invoke.h"
+@@ -54,6 +55,7 @@
+ #include "chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h"
+ #include "chrome/browser/ui/views/tabs/organizer/organizer_panel_view.h"
+ #include "chrome/browser/ui/views/tabs/shared/drop_arrow.h"
++#include "chrome/browser/ui/views/tabs/vertical/helium_workspace_views.h"
+ #include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_bottom_container.h"
+ #include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_focus_swipe_controller.h"
+ #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
+@@ -74,6 +76,7 @@
+ #include "ui/views/controls/resize_area.h"
+ #include "ui/views/focus/focus_manager.h"
+ #include "ui/views/interaction/element_tracker_views.h"
++#include "ui/views/layout/box_layout_view.h"
+ #include "ui/views/layout/delegating_layout_manager.h"
+ #include "ui/views/layout/flex_layout.h"
+ #include "ui/views/layout/flex_layout_types.h"
+@@ -88,6 +91,7 @@ namespace {
+ constexpr int kResizeAreaWidth = 5;
+ constexpr int kCollapsedResizeAreaWidth = 2;
+ constexpr int kKeyboardResizeWidth = 50;
++constexpr int kWorkspaceHeadingMargin = 4;
+ constexpr int kSnapDistance = 15;
+ constexpr int kDefaultWidthSnapDistance = 6;
+ 
+@@ -163,6 +167,17 @@ VerticalTabStripRegionView::VerticalTabS
+   // Views that go into the content area above
+   // --------------
+ 
++  if (helium::WorkspaceController::From(browser_view->browser())) {
++    workspace_switcher_ =
++        AddChildView(std::make_unique<helium::WorkspaceSwitcher>(
++            browser_view->browser(),
++            base::BindRepeating(
++                [](VerticalTabStripRegionView* view) {
++                  view->workspace_heading_->ShowEditor();
++                },
++                base::Unretained(this))));
++  }
++
+   resize_area_ = AddChildView(std::make_unique<views::ResizeArea>(this));
+   resize_area_->SetProperty(views::kViewIgnoredByLayoutKey, true);
+   resize_area_->SetFocusBehavior(views::View::FocusBehavior::ACCESSIBLE_ONLY);
+@@ -190,10 +205,8 @@ VerticalTabStripRegionView::VerticalTabS
+       kExpandOnHoverShadowElevation, kExpandOnHoverShadowAlpha));
+   shadow_frame_->SetProperty(views::kViewIgnoredByLayoutKey, true);
+ 
+-  if (base::FeatureList::IsEnabled(features::kTabGroupsFocusing)) {
+-    focus_swipe_controller_ =
+-        std::make_unique<VerticalTabStripFocusSwipeController>(this);
+-  }
++  focus_swipe_controller_ =
++      std::make_unique<VerticalTabStripFocusSwipeController>(this);
+ 
+   SetNotifyEnterExitOnChild(true);
+   UpdateInteriorMargin();
+@@ -318,7 +331,9 @@ bool VerticalTabStripRegionView::IsPosit
+         }
+       }
+     } else if (IsHitInView(child, point)) {
+-      return false;
++      return child == workspace_switcher_ &&
++             child->GetEventHandlerForPoint(views::View::ConvertPointToTarget(
++                 this, child, point)) == child;
+     }
+   }
+ 
+@@ -449,6 +464,24 @@ views::ProposedLayout VerticalTabStripRe
+   if (blending_with_organizer_tray) {
+     available.set_width(blend_target_width);
+   }
++  if (workspace_switcher_) {
++    const bool visible =
++        available.width() >= tabs::kVerticalTabStripUncollapsedMinWidth;
++    gfx::Rect bounds = available;
++    bounds.Inset(gfx::Insets::VH(
++        0,
++        GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding)));
++    bounds.set_y(bounds.bottom() -
++                 workspace_switcher_->GetPreferredSize().height());
++    bounds.set_height(workspace_switcher_->GetPreferredSize().height());
++    layout.child_layouts.push_back({.child_view = workspace_switcher_.get(),
++                                    .visible = visible,
++                                    .bounds = bounds});
++    if (visible) {
++      available.set_height(
++          std::max(1, bounds.y() - interior_margin_.bottom() - available.y()));
++    }
++  }
+   layout.child_layouts.push_back(
+       {.child_view = content_area_view_.get(),
+        .visible = organizer_panel_show_percent_ < 1.0,
+@@ -859,8 +892,18 @@ void VerticalTabStripRegionView::AddTabS
+               &VerticalTabStripRegionView::RecordNewTabButtonPressed,
+               base::Unretained(this)));
+   bottom_button_container_ = bottom_button_container.get();
++
++  auto new_tab_container = std::make_unique<views::BoxLayoutView>();
++  new_tab_container->SetOrientation(views::LayoutOrientation::kVertical);
++  if (workspace_switcher_) {
++    workspace_heading_ = new_tab_container->AddChildView(
++        std::make_unique<helium::WorkspaceHeading>(browser_view()->browser()));
++    workspace_heading_->SetProperty(
++        views::kMarginsKey, gfx::Insets::VH(kWorkspaceHeadingMargin, 0));
++  }
++  new_tab_container->AddChildView(std::move(bottom_button_container));
+   views::AsViewClass<TabStripView>(view.get())
+-      ->AddNewTabContainer(std::move(bottom_button_container));
++      ->AddNewTabContainer(std::move(new_tab_container));
+ 
+   content_area_view_->AddChildViewAt(
+       std::move(view), *content_area_view_->GetIndexOf(gemini_button_));
+@@ -895,6 +938,7 @@ std::unique_ptr<views::View> VerticalTab
+   ResetExpandOnHoverTimers();
+   is_expanded_on_hover_ = false;
+   bottom_button_container_ = nullptr;
++  workspace_heading_ = nullptr;
+   return BaseTabStripRegionView::RemoveTabStripView(view);
+ }
+ 
+@@ -960,9 +1004,7 @@ gfx::Rect VerticalTabStripRegionView::Ge
+   // tab strip's max size, saving space for the padding.
+   gfx::Rect tab_strip_draggable_bounds = tab_strip_view()->GetBoundsInScreen();
+   tab_strip_draggable_bounds.set_height(
+-      GetBoundsInScreen().bottom() -
+-      GetLayoutConstant(
+-          LayoutConstant::kVerticalTabStripUncollapsedVerticalPadding) -
++      content_area_view_->GetBoundsInScreen().bottom() -
+       tab_strip_draggable_bounds.y());
+   return tab_strip_draggable_bounds;
+ }
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
+@@ -40,6 +40,11 @@ class VerticalTabStripBottomContainer;
+ class VerticalTabStripFocusSwipeController;
+ class ShadowFrameView;
+ 
++namespace helium {
++class WorkspaceHeading;
++class WorkspaceSwitcher;
++}  // namespace helium
++
+ namespace tabs {
+ class VerticalTabStripStateController;
+ }  // namespace tabs
+@@ -244,6 +249,9 @@ class VerticalTabStripRegionView final
+   gfx::Insets interior_margin_;
+ 
+   raw_ptr<VerticalTabStripBottomContainer> bottom_button_container_ = nullptr;
++  // Null in windows without workspaces.
++  raw_ptr<helium::WorkspaceHeading> workspace_heading_ = nullptr;
++  raw_ptr<helium::WorkspaceSwitcher> workspace_switcher_ = nullptr;
+   raw_ptr<views::View> gemini_button_ = nullptr;
+   raw_ptr<views::ResizeArea> resize_area_ = nullptr;
+   raw_ptr<ShadowFrameView> shadow_frame_ = nullptr;
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+@@ -5,16 +5,21 @@
+ #include "chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h"
+ 
+ #include <optional>
++#include <utility>
+ #include <vector>
+ 
++#include "base/auto_reset.h"
+ #include "base/check_op.h"
+ #include "base/functional/callback.h"
++#include "base/i18n/rtl.h"
+ #include "chrome/browser/ui/animation/browser_animation_controller.h"
+ #include "chrome/browser/ui/animation/browser_animation_types.h"
+ #include "chrome/browser/ui/layout_constants.h"
++#include "chrome/browser/ui/tabs/helium_workspaces.h"
+ #include "chrome/browser/ui/tabs/tab_style.h"
+ #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
+ #include "chrome/browser/ui/views/animations/focus_mode_animations.h"
++#include "chrome/browser/ui/views/frame/browser_view.h"
+ #include "chrome/browser/ui/views/tabs/common/dragged_tabs_container.h"
+ #include "chrome/browser/ui/views/tabs/common/split_tab_view.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h"
+@@ -32,8 +37,10 @@
+ #include "ui/base/class_property.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/compositor/layer.h"
++#include "ui/gfx/animation/animation.h"
+ #include "ui/gfx/animation/tween.h"
+ #include "ui/gfx/geometry/rect.h"
++#include "ui/views/animation/animation_builder.h"
+ #include "ui/views/controls/scroll_view.h"
+ #include "ui/views/layout/layout_types.h"
+ #include "ui/views/layout/normalized_geometry.h"
+@@ -46,6 +53,8 @@
+ 
+ namespace {
+ 
++constexpr base::TimeDelta kWorkspaceSlideDuration = base::Milliseconds(250);
++
+ // Set on a view while it holds a layer reference for a focus transition fade
+ // (see `FadeViewForFocusTransition()` / `UnfadeViewForFocusTransition()`).
+ DEFINE_UI_CLASS_PROPERTY_KEY(bool, kFadedForFocusTransitionKey, false)
+@@ -203,6 +212,15 @@ UnpinnedTabContainerView::UnpinnedTabCon
+             base::Unretained(this)));
+   }
+ 
++  if (auto* const workspaces = helium::WorkspaceController::From(
++          collection_node_->GetController()->GetBrowserView()->browser());
++      workspaces && orientation_ == TabStripOrientation::kVertical) {
++    active_workspace_ = workspaces->active_index();
++    workspaces_changed_subscription_ = workspaces->RegisterOnChanged(
++        base::BindRepeating(&UnpinnedTabContainerView::OnWorkspacesChanged,
++                            base::Unretained(this)));
++  }
++
+   focus_animation_subscription_ =
+       collection_node_->GetController()
+           ->GetBrowserAnimationController()
+@@ -295,7 +313,7 @@ bool UnpinnedTabContainerView::LayoutMan
+       GetGroupIdForChild(child) != focused_group_id.value()) {
+     return false;
+   }
+-  return true;
++  return !UnpinnedTabContainerView().IsInHiddenWorkspace(child);
+ }
+ 
+ std::optional<tab_groups::TabGroupId>
+@@ -420,7 +438,7 @@ bool UnpinnedTabContainerView::ShouldSna
+ }
+ 
+ bool UnpinnedTabContainerView::ShouldAnimateLayout() {
+-  if (!collection_node_) {
++  if (!collection_node_ || snap_layout_) {
+     return false;
+   }
+   return collection_node_->GetController()->ShouldAnimateLayout();
+@@ -440,9 +458,59 @@ void UnpinnedTabContainerView::ResetColl
+   ReleaseFocusTransitionFade();
+   focus_animation_subscription_ = {};
+   collapsed_state_changed_subscription_ = {};
++  workspaces_changed_subscription_ = {};
+   collection_node_ = nullptr;
+ }
+ 
++bool UnpinnedTabContainerView::IsInHiddenWorkspace(
++    const views::View* child) const {
++  const TabCollectionNode* node = GetCollectionNodeFromView(*child);
++  while (node && !node->children().empty()) {
++    node = node->children().front().get();
++  }
++  return node && node->type() == TabCollectionNode::Type::TAB &&
++         helium::IsInHiddenWorkspace(
++             std::get<tabs::ConstDanglingUntriagedTabInterface>(
++                 node->GetNodeData()));
++}
++
++void UnpinnedTabContainerView::OnWorkspacesChanged() {
++  {
++    base::AutoReset<bool> snap_layout(&snap_layout_, true);
++    InvalidateLayout();
++  }
++
++  const size_t active_workspace =
++      helium::WorkspaceController::From(
++          collection_node_->GetController()->GetBrowserView()->browser())
++          ->active_index();
++  const bool is_next = active_workspace > active_workspace_;
++  if (std::exchange(active_workspace_, active_workspace) == active_workspace ||
++      !gfx::Animation::ShouldRenderRichAnimation()) {
++    return;
++  }
++
++  if (!is_workspace_sliding_) {
++    is_workspace_sliding_ = true;
++    AcquireViewLayer(this);
++  }
++  layer()->SetTransform(gfx::Transform::MakeTranslation(
++      is_next == base::i18n::IsRTL() ? -width() : width(), 0));
++  views::AnimationBuilder()
++      .SetPreemptionStrategy(
++          ui::LayerAnimator::IMMEDIATELY_ANIMATE_TO_NEW_TARGET)
++      .OnEnded(base::BindOnce(&UnpinnedTabContainerView::EndWorkspaceSlide,
++                              base::Unretained(this)))
++      .Once()
++      .SetDuration(kWorkspaceSlideDuration)
++      .SetTransform(this, gfx::Transform(), gfx::Tween::EASE_OUT_3);
++}
++
++void UnpinnedTabContainerView::EndWorkspaceSlide() {
++  is_workspace_sliding_ = false;
++  ReleaseViewLayer(this);
++}
++
+ void UnpinnedTabContainerView::OnCollapseStateChanged(
+     tabs::VerticalTabStripCollapseState state) {
+   InvalidateLayout();
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h
+@@ -128,6 +128,13 @@ class UnpinnedTabContainerView
+   void UpdateFocusTransitionFade(const BrowserAnimationController& controller);
+   void ReleaseFocusTransitionFade();
+ 
++  bool IsInHiddenWorkspace(const views::View* child) const;
++
++  // Shows the tabs of the workspace that became active, which slide in from the
++  // side it's on.
++  void OnWorkspacesChanged();
++  void EndWorkspaceSlide();
++
+   const TabStripOrientation orientation_;
+   raw_ptr<TabCollectionNode> collection_node_ = nullptr;
+ 
+@@ -136,6 +143,10 @@ class UnpinnedTabContainerView
+   base::CallbackListSubscription node_destroyed_subscription_;
+   base::CallbackListSubscription collapsed_state_changed_subscription_;
+   base::CallbackListSubscription focus_animation_subscription_;
++  base::CallbackListSubscription workspaces_changed_subscription_;
++  size_t active_workspace_ = 0;
++  bool snap_layout_ = false;
++  bool is_workspace_sliding_ = false;
+   base::RepeatingClosureList leading_edge_paint_scheduled_callbacks_;
+ };
+ 
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_vertical_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_vertical_layout.cc
+@@ -40,7 +40,7 @@ gfx::Size UnpinnedTabContainerViewVertic
+   int num_children = 0;
+   for (const auto* child :
+        UnpinnedTabContainerView().collection_node_->GetDirectChildren()) {
+-    bool should_show = true;
++    bool should_show = !UnpinnedTabContainerView().IsInHiddenWorkspace(child);
+     if (focused_group_id.has_value()) {
+       std::optional<tab_groups::TabGroupId> group_id =
+           GetGroupIdForChild(child);
+--- a/chrome/browser/ui/views/tabs/vertical/BUILD.gn
++++ b/chrome/browser/ui/views/tabs/vertical/BUILD.gn
+@@ -7,6 +7,7 @@ import("//chrome/common/features.gni")
+ 
+ source_set("vertical") {
+   sources = [
++    "helium_workspace_views.h",
+     "top_container_button.h",
+     "vertical_new_tab_button.h",
+     "vertical_tab_strip_bottom_container.h",
+@@ -37,6 +38,7 @@ source_set("vertical") {
+ 
+ source_set("impl") {
+   sources = [
++    "helium_workspace_views.cc",
+     "top_container_button.cc",
+     "vertical_new_tab_button.cc",
+     "vertical_tab_strip_bottom_container.cc",
+--- a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_focus_swipe_controller.cc
++++ b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_focus_swipe_controller.cc
+@@ -9,8 +9,10 @@
+ #include "base/feature_list.h"
+ #include "base/i18n/rtl.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/tabs/helium_workspaces.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/ui_features.h"
++#include "chrome/browser/ui/views/frame/browser_view.h"
+ #include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
+ #include "ui/events/event.h"
+ 
+@@ -28,10 +30,7 @@ VerticalTabStripFocusSwipeController::~V
+ 
+ #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+ void VerticalTabStripFocusSwipeController::OnMouseEvent(ui::MouseEvent* event) {
+-  if (!base::FeatureList::IsEnabled(features::kTabGroupsFocusing) ||
+-      region_view_->IsDragging() ||
+-      !region_view_->tab_strip_model()->GetFocusedGroup().has_value() ||
+-      !event->IsMouseWheelEvent()) {
++  if (!CanSwipe() || !event->IsMouseWheelEvent()) {
+     return;
+   }
+ 
+@@ -42,9 +41,7 @@ void VerticalTabStripFocusSwipeControlle
+ #elif BUILDFLAG(IS_MAC)
+ void VerticalTabStripFocusSwipeController::OnScrollEvent(
+     ui::ScrollEvent* event) {
+-  if (!base::FeatureList::IsEnabled(features::kTabGroupsFocusing) ||
+-      region_view_->IsDragging() ||
+-      !region_view_->tab_strip_model()->GetFocusedGroup().has_value()) {
++  if (!CanSwipe()) {
+     ResetGesture();
+     return;
+   }
+@@ -150,6 +147,33 @@ void VerticalTabStripFocusSwipeControlle
+   has_triggered_in_current_gesture_ = false;
+ }
+ 
++helium::WorkspaceController*
++VerticalTabStripFocusSwipeController::GetWorkspaces() const {
++  return helium::WorkspaceController::From(
++      region_view_->browser_view()->browser());
++}
++
++bool VerticalTabStripFocusSwipeController::CanSwipe() const {
++  if (region_view_->IsDragging()) {
++    return false;
++  }
++
++  return region_view_->tab_strip_model()->GetFocusedGroup().has_value()
++             ? base::FeatureList::IsEnabled(features::kTabGroupsFocusing)
++             : GetWorkspaces() != nullptr;
++}
++
+ void VerticalTabStripFocusSwipeController::RotateTabGroupFocus(bool forward) {
+-  region_view_->tab_strip_model()->RotateFocusedGroup(forward);
++  if (region_view_->tab_strip_model()->GetFocusedGroup().has_value()) {
++    region_view_->tab_strip_model()->RotateFocusedGroup(forward);
++    return;
++  }
++
++  helium::WorkspaceController* const workspaces = GetWorkspaces();
++  const size_t active_index = workspaces->active_index();
++  if (forward && active_index + 1 < workspaces->workspaces().size()) {
++    workspaces->Activate(active_index + 1);
++  } else if (!forward && active_index > 0) {
++    workspaces->Activate(active_index - 1);
++  }
+ }
+--- a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_focus_swipe_controller.h
++++ b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_focus_swipe_controller.h
+@@ -12,9 +12,13 @@
+ 
+ class VerticalTabStripRegionView;
+ 
++namespace helium {
++class WorkspaceController;
++}  // namespace helium
++
+ // Handles two-finger swipe gestures across the vertical tab strip to cycle
+-// between open tab groups while in focus mode.
+-// Installed as a pre-target handler on VerticalTabStripRegionView.
++// between open tab groups while in focus mode, and between workspaces
++// otherwise. Installed as a pre-target handler on VerticalTabStripRegionView.
+ class VerticalTabStripFocusSwipeController : public ui::EventHandler {
+  public:
+   static constexpr float kAxisLockThreshold = 15.0f;
+@@ -52,6 +56,10 @@ class VerticalTabStripFocusSwipeControll
+   void ResetGesture();
+   void RotateTabGroupFocus(bool forward);
+ 
++  bool CanSwipe() const;
++  // Null if the window has no workspaces.
++  helium::WorkspaceController* GetWorkspaces() const;
++
+   const raw_ptr<VerticalTabStripRegionView> region_view_;
+ 
+   GestureState gesture_state_ = GestureState::kNone;
+--- a/chrome/common/pref_names.h
++++ b/chrome/common/pref_names.h
+@@ -878,6 +878,10 @@ inline constexpr char kPinnedTabs[] = "p
+ // hibernated instead of closed. When false, each window has its own.
+ inline constexpr char kHeliumPersistentPins[] =
+     "helium.browser.persistent_pins";
++
++// A list pref with the workspaces that divide the tabs of windows with vertical
++// tabs. Each entry is a dictionary with an ID, a name and an icon.
++inline constexpr char kHeliumWorkspaces[] = "helium.browser.workspaces";
+ #endif  // !BUILDFLAG(IS_ANDROID)
+ 
+ // Preference to disable 3D APIs (WebGL).
+--- a/components/tabs/public/tab_context_menu_command.h
++++ b/components/tabs/public/tab_context_menu_command.h
+@@ -48,6 +48,7 @@ enum TabContextMenuCommand {
+   CommandReturnToPinnedUrl,
+   CommandUseCurrentUrlAsPinnedUrl,
+   CommandOpenInContainer,
++  CommandMoveToWorkspace,
+ };
+ // LINT.ThenChange(//tools/metrics/histograms/metadata/tab/histograms.xml:TabContextMenuCommand)
+ 

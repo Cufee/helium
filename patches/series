@@ -497,3 +497,4 @@ helium/windows/updater/helper.patch
 helium/windows/updater/update-notifications.patch
 helium/ui/layout/sidebar-tabs.patch
 helium/ui/layout/sidebar-toolbar.patch
+helium/ui/layout/workspaces.patch

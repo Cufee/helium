@@ -1927,6 +1927,42 @@
     "message": "Show the toolbar in the sidebar"
   },
   {
+    "name": "IDS_HELIUM_WORKSPACE_FIRST_NAME",
+    "source": "chrome/app/generated_resources.grd",
+    "context": "Name of the workspace that exists by default. Workspaces divide the tabs of a window.",
+    "message": "Workspace"
+  },
+  {
+    "name": "IDS_HELIUM_WORKSPACE_DEFAULT_NAME",
+    "source": "chrome/app/generated_resources.grd",
+    "context": "Name of a new workspace until the user changes it.",
+    "message": "Workspace <ph name=\"NUMBER\">$1<ex>2</ex></ph>"
+  },
+  {
+    "name": "IDS_HELIUM_WORKSPACE_NEW",
+    "source": "chrome/app/generated_resources.grd",
+    "context": "Tooltip of the button in the sidebar that adds a workspace.",
+    "message": "New workspace"
+  },
+  {
+    "name": "IDS_HELIUM_WORKSPACE_NAME_LABEL",
+    "source": "chrome/app/generated_resources.grd",
+    "context": "Label of the text field for the name of a workspace.",
+    "message": "Name"
+  },
+  {
+    "name": "IDS_TAB_CXMENU_MOVE_TO_WORKSPACE",
+    "source": "chrome/app/generated_resources.grd",
+    "context": "The label of the Tab context menu item with a submenu of the workspaces to move the tab to.",
+    "message": "Move to workspace"
+  },
+  {
+    "name": "IDS_TAB_CXMENU_MOVE_TO_WORKSPACE",
+    "source": "chrome/app/generated_resources.grd",
+    "context": "In Title Case: The label of the Tab context menu item with a submenu of the workspaces to move the tab to.",
+    "message": "Move to Workspace"
+  },
+  {
     "name": "IDS_CXMENU_NO_CONTAINER",
     "source": "brave/app/containers_strings.grdp",
     "context": "The label of the 'No container' context menu item, indicating that the tab is not in any container",

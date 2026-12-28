@@ -23,6 +23,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/helium_pins_service.h"
 #include "chrome/browser/ui/tabs/helium_pins_tab_controller.h"
+#include "chrome/browser/ui/tabs/helium_workspaces.h"
 #include "chrome/browser/ui/tabs/pinned_tab_service_factory.h"
 #include "chrome/browser/ui/tabs/tab_close_types_data.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -104,8 +105,7 @@ tabs::TabInterface* FindReplacementTab(
   for (int index = 0; index < model->count(); ++index) {
     tabs::TabInterface* const tab = model->GetTabAtIndex(index);
     if (closing.contains(tab) || model->IsTabInForeground(index) ||
-        model->IsTabCollapsed(index) ||
-        WouldShowHibernatedPin(*model, index)) {
+        model->IsTabCollapsed(index) || WouldShowHibernatedPin(*model, index)) {
       continue;
     }
 
@@ -352,13 +352,20 @@ std::vector<tabs::TabHandle> HandleUserClosingTabs(
 
   closing.insert(pins.begin(), pins.end());
 
-  // Check whether the last unpinned tabs are closed while pins stay.
+  // Check whether the last unpinned tabs of the workspace are closed while pins
+  // or tabs of other workspaces stay.
   const int first_unpinned = model->IndexOfFirstNonPinnedTab();
-  bool closes_last_unpinned =
-      first_unpinned > 0 && first_unpinned < model->count();
+  bool closes_last_unpinned = first_unpinned < model->count();
+  bool keeps_hidden_tabs = false;
   for (int index = first_unpinned; index < model->count(); ++index) {
-    closes_last_unpinned &= closing.contains(model->GetTabAtIndex(index));
+    tabs::TabInterface* const tab = model->GetTabAtIndex(index);
+    if (helium::IsInHiddenWorkspace(tab)) {
+      keeps_hidden_tabs = true;
+    } else {
+      closes_last_unpinned &= closing.contains(tab);
+    }
   }
+  closes_last_unpinned &= first_unpinned > 0 || keeps_hidden_tabs;
 
   // Otherwise, Chromium picks the next tab by itself, which skips hibernated
   // pins.
@@ -374,8 +381,9 @@ std::vector<tabs::TabHandle> HandleUserClosingTabs(
   // close, HibernateTab() does that once their beforeunload handlers allowed
   // it, so that staying on a pin doesn't leave a New Tab behind.
   if (!tab_handles.empty() &&
-      !ActivateReplacementTab(browser, closing,
-                              /*keep_window=*/!pins.empty())) {
+      !ActivateReplacementTab(
+          browser, closing,
+          /*keep_window=*/!pins.empty() || keeps_hidden_tabs)) {
     return {};
   }
 
