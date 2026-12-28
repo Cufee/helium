@@ -233,7 +233,6 @@ void ZenModeController::UpdatePinnedChromeLayout() {
   }
 
   UpdateCollapseButtonVisibility();
-  UpdateCaptionButtonsOpacity();
   view_->InvalidateLayout();
 }
 
@@ -315,7 +314,7 @@ void ZenModeController::UpdateState() {
 
   UpdateTabStripCollapse();
   UpdateCollapseButtonVisibility();
-  UpdateCaptionButtonsOpacity();
+  view_->InvalidateLayout();
 
   if (!enabled_) {
     if (!top_chrome_animation_.IsShowing()) {
@@ -578,13 +577,6 @@ void ZenModeController::UpdateTopChromeLayout() {
   }
 
   view_->InvalidateLayout();
-  UpdateCaptionButtonsOpacity();
-}
-
-void ZenModeController::UpdateCaptionButtonsOpacity() {
-  if (auto* frame_view = view_->GetFrameView()) {
-    frame_view->SetCaptionButtonsOpacity(GetCaptionButtonsRevealRatio());
-  }
 }
 
 bool ZenModeController::IsEnabled() const {
@@ -792,7 +784,6 @@ void ZenModeController::AnimationProgressed(const gfx::Animation* animation) {
   if (animation == &top_chrome_animation_) {
     UpdateTopChromeLayout();
   } else {
-    UpdateCaptionButtonsOpacity();
     view_->InvalidateLayout();
   }
 }
@@ -822,6 +813,6 @@ void ZenModeController::OnThemeChanged() {
   // Theme changes may recreate caption buttons, resetting their opacity.
   // Reapply zen mode state so buttons stay hidden during zen mode.
   if (enabled_) {
-    UpdateCaptionButtonsOpacity();
+    view_->InvalidateLayout();
   }
 }

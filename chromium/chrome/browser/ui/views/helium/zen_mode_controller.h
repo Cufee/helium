@@ -88,7 +88,6 @@ class ZenModeController : public ui::EventObserver,
   void OnTopChromePinnedPrefChanged();
   void UpdatePinnedChromeLayout();
   void UpdateTopChromeLayout();
-  void UpdateCaptionButtonsOpacity();
   void UpdateEventMonitor(bool enabled);
   void StartCollapseTimer(base::TimeDelta delay);
   bool IsLeavingSideGap(const gfx::Point& previous_point,

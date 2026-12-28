@@ -469,7 +469,17 @@
      gfx::Point test_point(point);
      if (ConvertedHitTest(parent(), toolbar_, &test_point)) {
        if (toolbar_->IsPositionInWindowCaption(test_point)) {
-@@ -5888,7 +5918,7 @@ void BrowserView::UpdateFastResizeForCon
+@@ -5251,6 +5281,9 @@ void BrowserView::Layout(PassKey) {
+ #if BUILDFLAG(IS_MAC)
+   GetFrameView()->UpdateHeliumFullscreenWindowControls();
+ #endif
++  // Depends on the bounds of the buttons.
++  GetFrameView()->SetCaptionButtonsOpacity(
++      zen_mode_.GetCaptionButtonsRevealRatio());
+   GetFrameView()->UpdateMinimumSize();
+ 
+   if (omnibox::IsWebUIOmniboxInBrowserViewEnabled()) {
+@@ -5888,7 +5921,7 @@ void BrowserView::UpdateFastResizeForCon
  }
  
  int BrowserView::GetClientAreaTop() {
