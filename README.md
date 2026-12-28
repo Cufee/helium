@@ -1,10 +1,16 @@
 # Helium Sidebar
 
-In **Settings → Appearance and behavior → Layout**, select **Vertical** and turn on **Hide top toolbar**. The address bar moves above the tabs and pinned extensions move to the bottom of the sidebar. The top edge stays clear, even on hover.
+[Helium](https://github.com/imputnet/helium) with a sidebar like [Zen](https://github.com/zen-browser/desktop)'s.
 
-Pinned tabs get full-width rows with titles in a separate **Pinned** section. Turn the switch off to restore Helium’s toolbar and pin grid.
+![Helium with the address bar, extensions, pinned tabs and workspaces in the sidebar](resources/readme/sidebar.png)
 
-[Linux x86_64 releases](https://github.com/Cufee/helium/releases) · [Pinned upstream revisions](.github/helium.lock.json). The downloads below are for the original browser.
+- The toolbar, address bar and pinned extensions are in the sidebar, so pages get the full height of the window.
+- Pinned tabs are full-width rows above the others. Tab groups work as folders and can be pinned too. Closing a pinned tab or folder unloads it.
+- Workspaces split the other tabs into sets. Right-click the workspace name to add one. Switch with the icons at the bottom or swipe sideways over the sidebar.
+
+To move the toolbar back to the top, turn off **Settings → Appearance and behavior → Show the toolbar in the sidebar**.
+
+[Downloads](https://github.com/Cufee/helium/releases) · The links below are for the original Helium.
 
 ---
 
