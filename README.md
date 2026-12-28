@@ -1,3 +1,14 @@
+# Helium Sidebar
+
+In **Settings → Appearance and behavior → Layout**, select **Vertical** and turn on **Hide top toolbar**. The address bar moves above the tabs and pinned extensions move to the bottom of the sidebar. The top edge stays clear, even on hover.
+
+Pinned tabs get full-width rows with titles in a separate **Pinned** section. Turn the switch off to restore Helium’s toolbar and pin grid.
+
+This fork builds [macOS releases](https://github.com/Cufee/helium/releases) for Apple silicon and Intel. It uses a separate profile and checks this repository for signed updates when Helium’s automatic updates are enabled. The downloads below are for the original browser.
+
+---
+
+<!-- Upstream Helium README -->
 <div align="center">
     <img src="resources/branding/app_icon/raw.png"
         title="Helium" alt="Helium logo" width="120" />
