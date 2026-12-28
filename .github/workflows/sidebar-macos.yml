@@ -1,0 +1,90 @@
+name: Build Helium Sidebar for macOS
+
+on:
+  workflow_call:
+    inputs:
+      source:
+        required: true
+        type: string
+      platform:
+        required: true
+        type: string
+      arch:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  start:
+    runs-on: macos-26
+    outputs: &result
+      complete: ${{ steps.build.outputs.complete }}
+    steps: &phase
+      - uses: actions/checkout@v6
+        with:
+          repository: imputnet/helium-macos
+          ref: ${{ inputs.platform }}
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.source }}
+          path: helium-chromium
+          persist-credentials: false
+      - uses: ./.github/actions/prepare-environment
+      - if: github.job != 'start'
+        uses: actions/download-artifact@v8
+        with:
+          name: sidebar-${{ inputs.arch }}
+          path: checkpoint
+      - id: build
+        name: Compile and package Helium Sidebar
+        env:
+          ARCH: ${{ inputs.arch }}
+          DEPOT_TOOLS_UPDATE: '0'
+        run: bash helium-chromium/.github/scripts/build-sidebar-macos.sh "$ARCH"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sidebar-${{ inputs.arch }}
+          path: output/
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 1
+
+  resume1:
+    needs: start
+    if: needs.start.outputs.complete == 'false'
+    runs-on: macos-26
+    outputs: *result
+    steps: *phase
+
+  resume2:
+    needs: resume1
+    if: needs.resume1.outputs.complete == 'false'
+    runs-on: macos-26
+    outputs: *result
+    steps: *phase
+
+  resume3:
+    needs: resume2
+    if: needs.resume2.outputs.complete == 'false'
+    runs-on: macos-26
+    outputs: *result
+    steps: *phase
+
+  resume4:
+    needs: resume3
+    if: needs.resume3.outputs.complete == 'false'
+    runs-on: macos-26
+    outputs: *result
+    steps: *phase
+
+  check:
+    needs: [start, resume1, resume2, resume3, resume4]
+    if: always() && !cancelled()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require a finished archive
+        run: test "${{ contains(needs.*.outputs.complete, 'true') }}" = true
