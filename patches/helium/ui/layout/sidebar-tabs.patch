@@ -1,0 +1,766 @@
+--- a/chrome/browser/ui/layout_constants.cc
++++ b/chrome/browser/ui/layout_constants.cc
+@@ -191,19 +191,16 @@ int GetLayoutConstant(LayoutConstant con
+       return 20;
+     case LayoutConstant::kMainBackgroundRegionCornerRadius:
+     case LayoutConstant::kToolbarCornerRadius:
+-    case LayoutConstant::kVerticalTabCornerRadius:
+       return 8;
++    case LayoutConstant::kVerticalTabCornerRadius:
++      return 10;
+     case LayoutConstant::kVerticalTabHeight:
+-      // Spacious density matches the height of horizontal tabs.
+-      return spacious ? GetLayoutConstant(LayoutConstant::kLocationBarHeight)
+-                      : 30;
+     case LayoutConstant::kVerticalTabPinnedHeight:
+-      // Pinned tabs are square.
+-      return GetLayoutConstant(LayoutConstant::kVerticalTabMinWidth);
++      return 36;
+     case LayoutConstant::kVerticalTabMinWidth:
+-      return spacious ? 32 : 30;
++      return 34;
+     case LayoutConstant::kVerticalTabStripHorizontalPadding:
+-      return GetLayoutConstant(LayoutConstant::kHeliumBasePadding) * 2;
++      return 8;
+     case LayoutConstant::kVerticalTabStripUncollapsedVerticalPadding:
+       return spacious ? 12 : 6;
+     case LayoutConstant::kVerticalTabStripCollapsedVerticalPadding:
+@@ -325,5 +322,5 @@ int GetVerticalTabStripCollapsedWidth()
+ }
+ 
+ int GetVerticalTabStripDefaultUncollapsedWidth() {
+-  return IsSpaciousUiDensity() ? 220 : 200;
++  return 230;
+ }
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -88,7 +88,6 @@ constexpr int kResizeAreaWidth = 5;
+ constexpr int kCollapsedResizeAreaWidth = 2;
+ constexpr int kKeyboardResizeWidth = 50;
+ constexpr int kSnapDistance = 15;
+-constexpr int kBottomContainerGap = 2;
+ constexpr int kDefaultWidthSnapDistance = 6;
+ 
+ // Shadow is used in expand-on-hover mode. Shadow radius and opacity are dynamic
+@@ -157,24 +156,6 @@ VerticalTabStripRegionView::VerticalTabS
+   // --------------
+   // Views that go into the content area below
+ 
+-  const int region_horizontal_padding =
+-      GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding);
+-
+-  bottom_button_container_ = content_area_view_->AddChildView(
+-      std::make_unique<VerticalTabStripBottomContainer>(
+-          state_controller_, root_action_item, browser_view->browser(),
+-          base::BindRepeating(
+-              &VerticalTabStripRegionView::RecordNewTabButtonPressed,
+-              base::Unretained(this))));
+-  bottom_button_container_->SetProperty(
+-      views::kFlexBehaviorKey,
+-      views::FlexSpecification(views::MinimumFlexSizeRule::kPreferred,
+-                               views::MaximumFlexSizeRule::kUnbounded));
+-  bottom_button_container_->SetProperty(
+-      views::kMarginsKey,
+-      gfx::Insets::TLBR(kBottomContainerGap, region_horizontal_padding,
+-                        0, region_horizontal_padding));
+-
+   gemini_button_ =
+       content_area_view_->AddChildView(std::make_unique<views::View>());
+ 
+@@ -300,7 +281,7 @@ bool VerticalTabStripRegionView::IsPosit
+     return false;
+   }
+ 
+-  if (content_area_view_->GetVisible() &&
++  if (content_area_view_->GetVisible() && bottom_button_container_ &&
+       IsHitInView(bottom_button_container_, point)) {
+     gfx::Point point_in_child = point;
+     views::View::ConvertPointToTarget(this, bottom_button_container_,
+@@ -667,18 +648,10 @@ gfx::Point VerticalTabStripRegionView::G
+       return GetBoundsInScreen().origin();
+     }
+ 
+-    // In the expanded view, pinned and split tabs will have an arrow pointing
+-    // down at the tab. We don't support dropping a tab in the middle of a
+-    // split view.
+-    if ((tab->IsPinned() || (tab->IsSplit() && replace_index)) &&
+-        !state_controller_->IsCollapsed()) {
+-      if (replace_index) {
+-        target_x = target_view->GetBoundsInScreen().CenterPoint().x();
+-      } else {
+-        target_x = base::i18n::IsRTL()
+-                       ? target_view->GetBoundsInScreen().right()
+-                       : target_view->GetBoundsInScreen().x();
+-      }
++    // In the expanded view, split tabs will have an arrow pointing down at the
++    // tab. We don't support dropping a tab in the middle of a split view.
++    if (tab->IsSplit() && replace_index && !state_controller_->IsCollapsed()) {
++      target_x = target_view->GetBoundsInScreen().CenterPoint().x();
+       target_y = target_view->GetBoundsInScreen().y();
+       *direction = DropArrow::Direction::kDown;
+     } else if (replace_index) {
+@@ -860,16 +833,18 @@ void VerticalTabStripRegionView::AddTabS
+       views::kFlexBehaviorKey,
+       views::FlexSpecification(views::MinimumFlexSizeRule::kScaleToMinimum,
+                                views::MaximumFlexSizeRule::kPreferred));
+-  view->SetProperty(views::kMarginsKey,
+-                    gfx::Insets::TLBR(0, 0, kBottomContainerGap, 0));
+ 
+-  views::View* const content_parent =
+-      content_area_view_ ? content_area_view_.get() : this;
+-  std::optional<size_t> bottom_container_index =
+-      content_parent->GetIndexOf(bottom_button_container_);
+-  CHECK(bottom_container_index.has_value());
+-  content_parent->AddChildViewAt(std::move(view),
+-                                 bottom_container_index.value());
++  auto bottom_button_container =
++      std::make_unique<VerticalTabStripBottomContainer>(
++          state_controller_, root_action_item(), browser_view()->browser(),
++          base::BindRepeating(
++              &VerticalTabStripRegionView::RecordNewTabButtonPressed,
++              base::Unretained(this)));
++  bottom_button_container_ = bottom_button_container.get();
++  views::AsViewClass<TabStripView>(view.get())
++      ->AddNewTabContainer(std::move(bottom_button_container));
++
++  content_area_view_->AddChildViewAt(std::move(view), 0);
+ 
+   // Pre-set the animation values to the appropriate state.
+   auto* const animation_controller =
+@@ -900,6 +875,7 @@ std::unique_ptr<views::View> VerticalTab
+   omnibox_tab_helper_observation_.Reset();
+   ResetExpandOnHoverTimers();
+   is_expanded_on_hover_ = false;
++  bottom_button_container_ = nullptr;
+   return BaseTabStripRegionView::RemoveTabStripView(view);
+ }
+ 
+@@ -948,12 +924,10 @@ bool VerticalTabStripRegionView::IsColla
+ 
+ gfx::Rect VerticalTabStripRegionView::GetTabStripDraggableBounds() const {
+   // Tabs should be draggable from the top of the tab strip to the bottom of the
+-  // tab strip's max size, saving space for the bottom button container and
+-  // padding.
++  // tab strip's max size, saving space for the padding.
+   gfx::Rect tab_strip_draggable_bounds = tab_strip_view()->GetBoundsInScreen();
+   tab_strip_draggable_bounds.set_height(
+       GetBoundsInScreen().bottom() -
+-      bottom_button_container_->GetMinimumSize().height() -
+       GetLayoutConstant(
+           LayoutConstant::kVerticalTabStripUncollapsedVerticalPadding) -
+       tab_strip_draggable_bounds.y());
+--- a/chrome/browser/ui/views/tabs/common/BUILD.gn
++++ b/chrome/browser/ui/views/tabs/common/BUILD.gn
+@@ -50,7 +50,6 @@ source_set("impl") {
+     "child_view_targeter_delegate.cc",
+     "child_view_targeter_delegate.h",
+     "dragged_tabs_container.cc",
+-    "helium_pinned_tab_container_view_vertical_layout.cc",
+     "horizontal_tab_style_views.cc",
+     "horizontal_tab_style_views.h",
+     "pinned_tab_container_view.cc",
+@@ -58,6 +57,7 @@ source_set("impl") {
+     "pinned_tab_container_view_horizontal_layout.h",
+     "pinned_tab_container_view_vertical_layout.h",
+     "root_tab_collection_node.cc",
++    "sidebar_pinned_tab_container_view_layout.cc",
+     "split_tab_view.cc",
+     "tab_collection_animating_layout_manager.cc",
+     "tab_collection_node.cc",
+--- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
++++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
+@@ -5,8 +5,6 @@
+ #include "chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h"
+ 
+ #include "base/i18n/rtl.h"
+-#include "chrome/browser/ui/color/chrome_color_id.h"
+-#include "chrome/browser/ui/layout_constants.h"
+ #include "chrome/browser/ui/views/tabs/common/dragged_tabs_container.h"
+ #include "chrome/browser/ui/views/tabs/common/pinned_tab_container_view_horizontal_layout.h"
+ #include "chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.h"
+@@ -18,9 +16,7 @@
+ #include "chrome/browser/ui/views/tabs/common/tab_view.h"
+ #include "content/public/browser/navigation_controller.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+-#include "ui/gfx/geometry/insets.h"
+ #include "ui/gfx/geometry/rect.h"
+-#include "ui/views/border.h"
+ #include "ui/views/controls/scroll_view.h"
+ #include "ui/views/layout/layout_types.h"
+ #include "ui/views/layout/proposed_layout.h"
+@@ -30,10 +26,6 @@
+ 
+ namespace {
+ 
+-// The outline around the pins of the vertical tab strip.
+-constexpr int kBorderThickness = 1;
+-constexpr int kBorderPadding = 2;
+-
+ std::unique_ptr<PinnedTabContainerView::LayoutManager>
+ CreatePinnedTabContainerViewLayout(TabStripOrientation orientation) {
+   if (orientation == TabStripOrientation::kVertical) {
+@@ -52,11 +44,11 @@ PinnedTabContainerView::PinnedTabContain
+           collection_node && collection_node->orientation() ==
+                                  TabStripOrientation::kHorizontal
+               ? DragAxes::kHorizontalOnly
+-              : DragAxes::kBoth,
++              : DragAxes::kVerticalOnly,
+           collection_node && collection_node->orientation() ==
+                                  TabStripOrientation::kHorizontal
+               ? DragLayout::kHorizontal
+-              : DragLayout::kSquash),
++              : DragLayout::kVertical),
+       orientation_(collection_node->orientation()),
+       collection_node_(collection_node),
+       layout_manager_(*SetLayoutManager(std::make_unique<
+@@ -66,9 +58,9 @@ PinnedTabContainerView::PinnedTabContain
+           collection_node->GetController()->animation_coordinator(),
+           orientation_ == TabStripOrientation::kHorizontal
+               ? TabCollectionAnimatingLayoutManager::AnimationAxis::kHorizontal
+-              : TabCollectionAnimatingLayoutManager::AnimationAxis::
+-                    kHorizontalWrappingVertically,
+-          /*animate_host_size=*/false))) {
++              : TabCollectionAnimatingLayoutManager::AnimationAxis::kVertical,
++          /*animate_host_size=*/orientation_ ==
++              TabStripOrientation::kVertical))) {
+   collection_node->set_remove_child_from_node(base::BindRepeating(
+       &TabCollectionAnimatingLayoutManager::AnimateAndDestroyChildView,
+       base::Unretained(base::to_address(layout_manager_))));
+@@ -79,27 +71,6 @@ PinnedTabContainerView::PinnedTabContain
+   node_destroyed_subscription_ = collection_node_->RegisterWillDestroyCallback(
+       base::BindOnce(&PinnedTabContainerView::ResetCollectionNode,
+                      base::Unretained(this)));
+-
+-  if (orientation_ == TabStripOrientation::kVertical) {
+-    // The pins are outlined like the contents of the window. The outline
+-    // follows the corners of the pins inside it.
+-    const int corner_radius =
+-        GetLayoutConstant(LayoutConstant::kVerticalTabCornerRadius) +
+-        kBorderPadding + kBorderThickness;
+-    SetBorder(views::CreatePaddedBorder(
+-        views::CreateRoundedRectBorder(kBorderThickness, corner_radius,
+-                                       kColorToolbarContentAreaSeparator),
+-        gfx::Insets(kBorderPadding)));
+-
+-    auto* state_controller =
+-        collection_node_->GetController()->GetStateController();
+-    CHECK(state_controller);
+-    OnCollapseStateChanged(state_controller->GetCollapseState());
+-    collapsed_state_changed_subscription_ =
+-        state_controller->RegisterOnCollapseChanged(
+-            base::BindRepeating(&PinnedTabContainerView::OnCollapseStateChanged,
+-                                base::Unretained(this)));
+-  }
+ }
+ 
+ PinnedTabContainerView::~PinnedTabContainerView() = default;
+@@ -160,12 +131,7 @@ PinnedTabContainerView::GetLinkDropIndex
+       return index;
+     }
+   } else {
+-    auto collapse_state = GetTabStripCollapseState();
+-    if (collapse_state != tabs::VerticalTabStripCollapseState::kExpanded) {
+-      if (auto index = GetLinkDropIndexForCollapsed(loc_in_container)) {
+-        return index;
+-      }
+-    } else if (auto index = GetLinkDropIndexForExpanded(loc_in_container)) {
++    if (auto index = GetLinkDropIndexForVertical(loc_in_container)) {
+       return index;
+     }
+   }
+@@ -244,10 +210,9 @@ PinnedTabContainerView::GetLinkDropIndex
+ }
+ 
+ std::optional<BrowserRootView::DropIndex>
+-PinnedTabContainerView::GetLinkDropIndexForCollapsed(
++PinnedTabContainerView::GetLinkDropIndexForVertical(
+     const gfx::Point& loc_in_container) {
+-  // While collapsed, simply use the y-coordinate, similar to the unpinned
+-  // container.
++  // Simply use the y-coordinate, similar to the unpinned container.
+   for (auto& child_node : collection_node_->children()) {
+     auto* view = child_node->view();
+     CHECK(view);
+@@ -281,27 +246,10 @@ PinnedTabContainerView::GetLinkDropIndex
+   return std::nullopt;
+ }
+ 
+-std::optional<BrowserRootView::DropIndex>
+-PinnedTabContainerView::GetLinkDropIndexForExpanded(
+-    const gfx::Point& loc_in_container) {
+-  return GetLinkDropIndexForHorizontal(loc_in_container);
+-}
+-
+ void PinnedTabContainerView::ResetCollectionNode() {
+-  collapsed_state_changed_subscription_ = {};
+   collection_node_ = nullptr;
+ }
+ 
+-void PinnedTabContainerView::OnCollapseStateChanged(
+-    tabs::VerticalTabStripCollapseState state) {
+-  // Collapsed state only exists for the vertical orientation.
+-  CHECK_EQ(orientation_, TabStripOrientation::kVertical);
+-  set_drag_axes(state == tabs::VerticalTabStripCollapseState::kCollapsed
+-                    ? DragAxes::kVerticalOnly
+-                    : DragAxes::kBoth);
+-  InvalidateLayout();
+-}
+-
+ views::ScrollView* PinnedTabContainerView::GetScrollViewForContainer() const {
+   if (!collection_node_) {
+     return nullptr;
+@@ -312,19 +260,11 @@ views::ScrollView* PinnedTabContainerVie
+ 
+ gfx::Rect PinnedTabContainerView::GetDraggingViewsClampingBounds() const {
+   // Unlike the unpinned container, this one already leaves out the side
+-  // padding of the tab strip, and its pins stay within its outline.
++  // padding of the tab strip.
+   const auto* scroll_view = GetScrollViewForContainer();
+   CHECK(scroll_view);
+-  gfx::Rect clamping_bounds = views::View::ConvertRectToTarget(
+-      scroll_view, this, scroll_view->GetLocalBounds());
+-  clamping_bounds.Inset(GetInsets());
+-  // The squashed drag layout is wider than the dragged pin, which would
+-  // otherwise stop short of the end of a row.
+-  if (orientation_ == TabStripOrientation::kVertical) {
+-    clamping_bounds.set_width(clamping_bounds.width() +
+-                              kSquashedDragHorizontalPadding);
+-  }
+-  return clamping_bounds;
++  return views::View::ConvertRectToTarget(scroll_view, this,
++                                          scroll_view->GetLocalBounds());
+ }
+ 
+ void PinnedTabContainerView::SnapViewsToTargetLayout(
+--- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h
++++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h
+@@ -58,10 +58,7 @@ class PinnedTabContainerView
+   friend class PinnedTabContainerViewVerticalLayout;
+   friend class PinnedTabContainerViewHorizontalLayout;
+ 
+-  static constexpr int kTabPadding = 2;
+-
+-  // The minimum width of a pin in the uncollapsed vertical tab strip.
+-  static constexpr int kUncollapsedTabMinWidth = 42;
++  static constexpr int kTabPadding = 4;
+ 
+   // DraggedTabsContainer:
+   views::ScrollView* GetScrollViewForContainer() const override;
+@@ -76,25 +73,18 @@ class PinnedTabContainerView
+   // used to determine the drop index.
+   std::optional<BrowserRootView::DropIndex> GetLinkDropIndexForHorizontal(
+       const gfx::Point& loc_in_container);
+-  // While collapsed, only the y-coordinate is used to determine the drop
+-  // index, similar to the unpinned container.
+-  std::optional<BrowserRootView::DropIndex> GetLinkDropIndexForCollapsed(
+-      const gfx::Point& loc_in_container);
+-  // While expanded, the x-coordinate is used to determine which row the drag
+-  // lands on, and the y-coordinate is used to determine where within the row
+-  // the drop index should be.
+-  std::optional<BrowserRootView::DropIndex> GetLinkDropIndexForExpanded(
++  // While in vertical orientation, only the y-coordinate is used to determine
++  // the drop index, similar to the unpinned container.
++  std::optional<BrowserRootView::DropIndex> GetLinkDropIndexForVertical(
+       const gfx::Point& loc_in_container);
+ 
+   void ResetCollectionNode();
+-  void OnCollapseStateChanged(tabs::VerticalTabStripCollapseState state);
+ 
+   const TabStripOrientation orientation_;
+   raw_ptr<TabCollectionNode> collection_node_ = nullptr;
+   const raw_ref<TabCollectionAnimatingLayoutManager> layout_manager_;
+ 
+   base::CallbackListSubscription node_destroyed_subscription_;
+-  base::CallbackListSubscription collapsed_state_changed_subscription_;
+ };
+ 
+ #endif  // CHROME_BROWSER_UI_VIEWS_TABS_COMMON_PINNED_TAB_CONTAINER_VIEW_H_
+--- a/chrome/browser/ui/views/tabs/common/tab_group_view_vertical_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_group_view_vertical_layout.cc
+@@ -19,7 +19,7 @@
+ #include "ui/views/view.h"
+ 
+ namespace {
+-constexpr int kTabVerticalPadding = 2;
++constexpr int kTabVerticalPadding = 4;
+ constexpr int kGroupLineWidth = 2;
+ constexpr int kGroupLineCollapsedLeadingPadding = 2;
+ constexpr int kGroupHeaderHeight = 26;
+--- a/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
+@@ -52,6 +52,7 @@
+ #include "ui/views/accessibility/view_accessibility.h"
+ #include "ui/views/background.h"
+ #include "ui/views/controls/scroll_view.h"
++#include "ui/views/controls/separator.h"
+ #include "ui/views/layout/layout_types.h"
+ #include "ui/views/layout/proposed_layout.h"
+ #include "ui/views/view.h"
+@@ -251,6 +252,11 @@ TabStripView::TabStripView(TabCollection
+       views::ScrollView::ScrollWithLayers::kEnabled));
+   SetScrollViewProperties(unpinned_tabs_scroll_view_);
+ 
++  if (orientation_ == TabStripOrientation::kVertical) {
++    tabs_separator_ = AddChildView(std::make_unique<views::Separator>());
++    tabs_separator_->SetColorId(kColorToolbarContentAreaSeparator);
++  }
++
+   if (orientation_ == TabStripOrientation::kHorizontal) {
+     unpinned_tab_scroll_type_recorder_ =
+         std::make_unique<tabs::UnpinnedTabScrollTypeRecorder>(
+@@ -307,6 +313,14 @@ TabStripView::~TabStripView() {
+   }
+ }
+ 
++void TabStripView::AddNewTabContainer(std::unique_ptr<views::View> container) {
++  CHECK_EQ(orientation_, TabStripOrientation::kVertical);
++  CHECK(!new_tab_container_);
++  new_tab_container_ =
++      AddChildViewAt(std::move(container),
++                     GetIndexOf(unpinned_tabs_scroll_view_).value());
++}
++
+ const TabStripCollectionController* TabStripView::GetController() const {
+   return collection_node_ ? collection_node_->GetController() : nullptr;
+ }
+--- a/chrome/browser/ui/views/tabs/common/tab_strip_view.h
++++ b/chrome/browser/ui/views/tabs/common/tab_strip_view.h
+@@ -51,6 +51,10 @@ class TabStripView final : public views:
+ 
+   views::Separator* GetTabsSeparator() const { return tabs_separator_; }
+ 
++  // Adds the view with the new tab button of the vertical tab strip, which is
++  // shown between the pinned and unpinned tabs.
++  void AddNewTabContainer(std::unique_ptr<views::View> container);
++
+   PinnedTabContainerView* GetPinnedTabsContainer() const;
+   UnpinnedTabContainerView* GetUnpinnedTabsContainer() const;
+   TabScrollButtonContainer* GetScrollButtonContainer() const;
+@@ -193,6 +197,7 @@ class TabStripView final : public views:
+   raw_ptr<HorizontalTabStripOverflowIndicatorView>
+       pinned_right_overflow_indicator_ = nullptr;
+   raw_ptr<views::Separator> tabs_separator_ = nullptr;
++  raw_ptr<views::View> new_tab_container_ = nullptr;
+   raw_ptr<views::ScrollView> unpinned_tabs_scroll_view_ = nullptr;
+   raw_ptr<UnpinnedTabContainerView> unpinned_tabs_container_view_ = nullptr;
+   raw_ptr<HorizontalTabStripOverflowIndicatorView>
+--- a/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc
+@@ -22,9 +22,13 @@
+ 
+ namespace {
+ 
+-// The gap that the vertical tab strip region adds above the new tab button,
+-// kBottomContainerGap in vertical_tab_strip_region_view.cc.
+-constexpr int kNewTabButtonTopGap = 2;
++// The space above and below the separator between the pinned tabs and the new
++// tab button of the vertical tab strip.
++constexpr int kTabsSeparatorMargin = 10;
++
++// The gap between the new tab button and the unpinned tabs of the vertical tab
++// strip.
++constexpr int kNewTabContainerBottomMargin = 4;
+ 
+ // The pinned container main axis size should not be larger than half the
+ // available space unless the unpinned container will not fill that space.
+@@ -259,22 +263,11 @@ views::ProposedLayout TabStripViewLayout
+   const int region_horizontal_padding =
+       GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding);
+ 
+-  // Pins are spaced from the unpinned tabs like from the sides.
+-  const int region_vertical_padding = region_horizontal_padding;
+-
+-  // While collapsed, the outline around the pins extends into the side
+-  // padding, so that the pins stay as wide as the unpinned tabs.
+-  int pinned_horizontal_padding = region_horizontal_padding;
+-  const auto* pinned_container = tab_strip_view->GetPinnedTabsContainer();
+-  if (tab_strip_view->is_collapsed_ && pinned_container) {
+-    pinned_horizontal_padding -= pinned_container->GetInsets().left();
+-  }
+-
+   int y = 0;
+ 
+   // Determine container preferred heights.
+   views::SizeBounds pinned_tab_container_size_bounds =
+-      size_bounds.Inset(gfx::Insets::VH(0, pinned_horizontal_padding));
++      size_bounds.Inset(gfx::Insets::VH(0, region_horizontal_padding));
+   const int pinned_preferred_height =
+       pinned_tabs_scroll_view
+           ->GetPreferredSize(pinned_tab_container_size_bounds)
+@@ -282,45 +275,67 @@ views::ProposedLayout TabStripViewLayout
+   const int unpinned_preferred_height =
+       unpinned_tabs_scroll_view->GetPreferredSize(size_bounds).height();
+ 
+-  // Without unpinned tabs, the pins are spaced from the new tab button, which
+-  // already has a gap above it.
+-  const int pinned_bottom_padding =
+-      unpinned_preferred_height != 0
+-          ? region_vertical_padding
+-          : region_vertical_padding - kNewTabButtonTopGap;
++  const int separator_height =
++      pinned_preferred_height != 0
++          ? 2 * kTabsSeparatorMargin + views::Separator::kThickness
++          : 0;
++  const int new_tab_container_height =
++      tab_strip_view->new_tab_container_
++          ? tab_strip_view->new_tab_container_
++                ->GetPreferredSize(pinned_tab_container_size_bounds)
++                .height()
++          : 0;
+ 
+   // If the height is bounded, calculate the available space for laying out the
+   // pinned and unpinned containers.
+   int remaining_height = 0;
+   if (size_bounds.height().is_bounded()) {
+-    remaining_height = size_bounds.height().value();
+-    if (pinned_preferred_height != 0) {
+-      remaining_height -= pinned_bottom_padding;
+-    }
+     // Clamp the remaining height to 0 if we have less space.
+-    remaining_height = std::max(remaining_height, 0);
++    remaining_height = std::max(
++        size_bounds.height().value() - separator_height -
++            new_tab_container_height - kNewTabContainerBottomMargin,
++        0);
+   }
+ 
+   // Place the pinned container.
+   int pinned_container_height = pinned_preferred_height;
+   if (size_bounds.height().is_bounded()) {
+     const int min_pinned_height =
+-        pinned_container ? pinned_container->GetMinimumSize().height() : 0;
++        tab_strip_view->GetPinnedTabsContainer()
++            ? tab_strip_view->GetPinnedTabsContainer()
++                  ->GetMinimumSize()
++                  .height()
++            : 0;
+     pinned_container_height = CalculatePinnedContainerMainAxisSize(
+         pinned_preferred_height, unpinned_preferred_height, remaining_height,
+         min_pinned_height);
+     remaining_height -= pinned_container_height;
+   }
+   gfx::Rect pinned_container_bounds(
+-      pinned_horizontal_padding, y,
++      region_horizontal_padding, y,
+       pinned_tab_container_size_bounds.width().value(),
+       pinned_container_height);
+   layouts.child_layouts.emplace_back(pinned_tabs_scroll_view,
+                                      pinned_tabs_scroll_view->GetVisible(),
+                                      pinned_container_bounds);
+ 
+-  if (pinned_container_bounds.height()) {
+-    y += pinned_container_bounds.height() + pinned_bottom_padding;
++  y += pinned_container_bounds.height();
++
++  gfx::Rect separator_bounds(
++      region_horizontal_padding, y + kTabsSeparatorMargin,
++      pinned_tab_container_size_bounds.width().value(),
++      views::Separator::kThickness);
++  layouts.child_layouts.emplace_back(tab_strip_view->tabs_separator_.get(),
++                                     separator_height != 0, separator_bounds);
++  y += separator_height;
++
++  if (tab_strip_view->new_tab_container_) {
++    layouts.child_layouts.emplace_back(
++        tab_strip_view->new_tab_container_.get(), true,
++        gfx::Rect(region_horizontal_padding, y,
++                  pinned_tab_container_size_bounds.width().value(),
++                  new_tab_container_height));
++    y += new_tab_container_height + kNewTabContainerBottomMargin;
+   }
+ 
+   // Place the unpinned container using the entire available width, we do not
+--- a/chrome/browser/ui/views/tabs/common/tab_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
+@@ -23,6 +23,7 @@
+ #include "chrome/browser/ui/layout_constants.h"
+ #include "chrome/browser/ui/tab_contents/core_tab_helper.h"
+ #include "chrome/browser/ui/tabs/alert/tab_alert_controller.h"
++#include "chrome/browser/ui/tabs/helium_pins_util.h"
+ #include "chrome/browser/ui/tabs/tab_change_type.h"
+ #include "chrome/browser/ui/tabs/tab_data.h"
+ #include "chrome/browser/ui/tabs/tab_enums.h"
+@@ -1129,9 +1130,6 @@ views::BubbleBorder::Arrow TabView::GetA
+   if (orientation_ == TabStripOrientation::kHorizontal) {
+     return views::BubbleBorder::Arrow::TOP_LEFT;
+   }
+-  if (pinned_ && !collapsed_) {
+-    return views::BubbleBorder::Arrow::TOP_LEFT;
+-  }
+   return views::BubbleBorder::Arrow::LEFT_TOP;
+ }
+ 
+@@ -1230,6 +1228,7 @@ void TabView::OnTabStateChanged() {
+   active_ = tab_strip_model->IsTabInForeground(index);
+   split_ = tab->IsSplit();
+   pinned_ = tab->IsPinned();
++  close_button_->SetUnloadsTab(pinned_);
+ 
+   SetSelection(tab->IsSelected());
+   // The split paints the shared background and selection outline.
+@@ -1539,6 +1538,12 @@ const tabs::TabInterface* TabView::GetTa
+       collection_node_->GetNodeData());
+ }
+ 
++bool TabView::CanUnloadPin() const {
++  return collection_node_ && !tab_data_.should_dim_favicon &&
++         helium_pins::IsPersistentPin(
++             const_cast<tabs::TabInterface*>(GetTabInterface()));
++}
++
+ void TabView::UpdateHoverCard(HoverCardAnchorTarget* target,
+                               HoverCardUpdateType hover_card_update_type) {
+   if (!collection_node_ || !collection_node_->GetController()) {
+--- a/chrome/browser/ui/views/tabs/common/tab_view.h
++++ b/chrome/browser/ui/views/tabs/common/tab_view.h
+@@ -114,6 +114,8 @@ class TabView : public views::View,
+   bool split() const { return split_; }
+   bool pinned() const { return pinned_; }
+   const tabs::TabInterface* GetTabInterface() const;
++  // Returns whether closing the tab would hibernate a loaded pin.
++  bool CanUnloadPin() const;
+ 
+   GlowHoverController* GetHoverControllerForTesting() {
+     return hover_controller_.get();
+--- a/chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.cc
+@@ -20,7 +20,7 @@
+ namespace {
+ constexpr int kIconDesignWidth = 16;
+ constexpr int kTitleMinWidth = 10;
+-constexpr int kHorizontalInset = 7;
++constexpr int kHorizontalInset = 10;
+ constexpr int kDefaultPadding = 4;
+ }  // namespace
+ 
+@@ -50,9 +50,7 @@ views::ProposedLayout TabViewVerticalLay
+     const views::SizeBounds& size_bounds) const {
+   const int width =
+       size_bounds.width().value_or(tabs::kVerticalTabStripUncollapsedMaxWidth);
+-  const int height = GetLayoutConstant(
+-      TabView().pinned_ ? LayoutConstant::kVerticalTabPinnedHeight
+-                        : LayoutConstant::kVerticalTabHeight);
++  const int height = GetLayoutConstant(LayoutConstant::kVerticalTabHeight);
+   views::ProposedLayout layouts;
+   layouts.host_size = gfx::Size(width, height);
+ 
+@@ -61,8 +59,8 @@ views::ProposedLayout TabViewVerticalLay
+ 
+   // If the tab is collapsed but animating with a wider width then we shouldn't
+   // center the contents.
+-  const bool is_centered = (TabView().pinned_ || TabView().collapsed_) &&
+-                           !TabView().IsInExpandOnHover(width);
++  const bool is_centered =
++      TabView().collapsed_ && !TabView().IsInExpandOnHover(width);
+ 
+   int placed_children = 0;
+   for (const auto& child : tab_children_configs_) {
+@@ -146,9 +144,7 @@ gfx::Rect TabViewVerticalLayout::GetChil
+ bool TabViewVerticalLayout::IsChildVisible(const views::View* child_view,
+                                            const int width) const {
+   if (child_view == TabView().title_) {
+-    // Pinned titles should be visible in the expand on hover state when the
+-    // width is sufficient to show the title.
+-    return !TabView().pinned_ || TabView().IsInExpandOnHover(width);
++    return true;
+   }
+ 
+   if (child_view == TabView().alert_indicator_) {
+@@ -164,17 +160,11 @@ bool TabViewVerticalLayout::IsChildVisib
+   }
+ 
+   if (child_view == TabView().icon_) {
+-    const bool should_hide_icon_for_alert =
+-        TabView().pinned_ || TabView().collapsed_;
+-    return !should_hide_icon_for_alert ||
++    return !TabView().collapsed_ ||
+            !IsChildVisible(TabView().alert_indicator_, width);
+   }
+ 
+   if (child_view == TabView().close_button_) {
+-    if (TabView().pinned_) {
+-      return false;
+-    }
+-
+     if (base::CommandLine::ForCurrentProcess()->HasSwitch("hide-tab-close-buttons")) {
+       return false;
+     }
+@@ -193,6 +183,10 @@ bool TabViewVerticalLayout::IsChildVisib
+       return TabView().active_ && hovered_or_focused;
+     }
+ 
++    if (TabView().pinned_) {
++      return hovered_or_focused && TabView().CanUnloadPin();
++    }
++
+     return TabView().active_ || hovered_or_focused;
+   }
+ 
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_vertical_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_vertical_layout.cc
+@@ -21,7 +21,7 @@
+ #include "ui/views/view_utils.h"
+ 
+ namespace {
+-constexpr int kTabVerticalPadding = 2;
++constexpr int kTabVerticalPadding = 4;
+ }  // namespace
+ 
+ UnpinnedTabContainerViewVerticalLayout::
+--- a/chrome/browser/ui/views/tabs/tab/tab_close_button.cc
++++ b/chrome/browser/ui/views/tabs/tab/tab_close_button.cc
+@@ -10,6 +10,7 @@
+ #include "chrome/browser/ui/layout_constants.h"
+ #include "chrome/browser/ui/views/tabs/tab.h"
+ #include "chrome/browser/ui/views/tabs/tab_slot_controller.h"
++#include "chrome/grit/generated_resources.h"
+ #include "components/strings/grit/components_strings.h"
+ #include "ui/base/l10n/l10n_util.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+@@ -125,6 +126,16 @@ void TabCloseButton::SetColors(TabStyle:
+   OnPropertyChanged(&colors_, views::PropertyEffects::kPaint);
+ }
+ 
++void TabCloseButton::SetUnloadsTab(bool unloads_tab) {
++  if (unloads_tab_ == unloads_tab) {
++    return;
++  }
++  unloads_tab_ = unloads_tab;
++  GetViewAccessibility().SetName(l10n_util::GetStringUTF16(
++      unloads_tab_ ? IDS_TAB_CXMENU_HIBERNATE : IDS_ACCNAME_CLOSE));
++  UpdateIcon();
++}
++
+ views::View* TabCloseButton::GetTooltipHandlerForPoint(
+     const gfx::Point& point) {
+   // Tab close button has no children, so tooltip handler should be the same
+@@ -222,7 +233,8 @@ bool TabCloseButton::GetHitTestMask(SkPa
+   return true;
+ }
+ void TabCloseButton::UpdateIcon() {
+-  const auto& icon = features::IsRoundedIconsEnabled()
++  const auto& icon = unloads_tab_ ? kRemoveIcon
++                     : features::IsRoundedIconsEnabled()
+                          ? kCloseWeight500CustomIcon
+                          : kCloseTabChromeRefreshOldIcon;
+ 
+--- a/chrome/browser/ui/views/tabs/tab/tab_close_button.h
++++ b/chrome/browser/ui/views/tabs/tab/tab_close_button.h
+@@ -40,6 +40,9 @@ class TabCloseButton : public views::Lab
+   // theme changes.
+   void SetColors(TabStyle::TabColors colors);
+ 
++  // Sets whether the button unloads its tab instead of closing it.
++  void SetUnloadsTab(bool unloads_tab);
++
+   // views::LabelButton:
+   View* GetTooltipHandlerForPoint(const gfx::Point& point) override;
+   bool OnMousePressed(const ui::MouseEvent& event) override;
+@@ -66,6 +69,7 @@ class TabCloseButton : public views::Lab
+   MouseEventCallback mouse_event_callback_;
+ 
+   TabStyle::TabColors colors_;
++  bool unloads_tab_ = false;
+ };
+ 
+ #endif  // CHROME_BROWSER_UI_VIEWS_TABS_TAB_TAB_CLOSE_BUTTON_H_

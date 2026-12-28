@@ -14,7 +14,7 @@ namespace {
 
 constexpr int kIconSize = 16;
 constexpr int kBasePadding = 4;
-constexpr int kBigPadding = kBasePadding * 2 - 1;
+constexpr int kBigPadding = 10;
 
 }  // namespace
 
