@@ -1,6 +1,6 @@
 --- a/chrome/browser/ui/views/frame/browser_frame_view_mac.mm
 +++ b/chrome/browser/ui/views/frame/browser_frame_view_mac.mm
-@@ -390,7 +390,17 @@
+@@ -390,7 +390,17 @@ void BrowserFrameViewMac::SetCaptionButt
  
  bool BrowserFrameViewMac::ShouldUseHeliumFullscreenWindowControls() const {
    const auto* browser_view = GetBrowserView();
@@ -19,11 +19,10 @@
  }
  
  void BrowserFrameViewMac::UpdateHeliumFullscreenWindowControls() {
-@@ -432,6 +442,30 @@
-         gfx::NativeView(helium_fullscreen_controls_));
+@@ -433,6 +443,30 @@ void BrowserFrameViewMac::UpdateHeliumFu
    }
    [helium_fullscreen_controls_ hideTitlebarButtons];
-+
+ 
 +  if (browser_view->IsToolbarInSidebar()) {
 +    auto* strip = browser_view->tab_strip_view();
 +    if (!strip || !strip->IsDrawn()) {
@@ -47,6 +46,7 @@
 +        helium_fullscreen_controls_.alphaValue > 0);
 +    return;
 +  }
- 
++
    const auto* controller =
        HeliumLayoutStateController::From(browser_view->browser());
+   const bool in_tab_strip = !controller || controller->IsClassicLayout();
