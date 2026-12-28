@@ -23,94 +23,79 @@ jobs:
       contents: write
     outputs:
       source: ${{ steps.plan.outputs.source }}
-      platform: ${{ steps.plan.outputs.platform }}
       version: ${{ steps.plan.outputs.version }}
-      tag: ${{ steps.plan.outputs.tag }}
-      upstream: ${{ steps.plan.outputs.upstream }}
+      macos: ${{ steps.plan.outputs.macos }}
+      linux: ${{ steps.plan.outputs.linux }}
+      macos_tag: ${{ steps.plan.outputs.macos_tag }}
+      linux_tag: ${{ steps.plan.outputs.linux_tag }}
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: sidebar
           fetch-depth: 0
           persist-credentials: false
-      - name: Find the latest stable Helium release
+      - name: Check for a newer stable release and matching packaging
         id: latest
+        if: github.event_name != 'push'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          tag=$(gh api repos/imputnet/helium/releases/latest --jq .tag_name)
-          [[ $tag =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          git fetch --no-tags https://github.com/imputnet/helium.git "refs/tags/$tag"
-          sha=$(git rev-parse 'FETCH_HEAD^{commit}')
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          if ! git merge-base --is-ancestor "$sha" HEAD; then
-            echo 'sync=true' >> "$GITHUB_OUTPUT"
-          fi
+        run: bash .github/scripts/check-helium-release.sh
       - if: steps.latest.outputs.sync
         uses: ./.github/actions/ci-setup
       - name: Replay sidebar patches and validate the merged tree
         if: steps.latest.outputs.sync
-        env:
-          UPSTREAM: ${{ steps.latest.outputs.sha }}
         run: |
           sudo apt-get install -y quilt
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git switch --detach
-          bash .github/scripts/sync-sidebar.sh "$UPSTREAM"
+          bash .github/scripts/sync-sidebar.sh "$RUNNER_TEMP/helium.lock.json"
       - name: Fast-forward the fork only after validation
         if: steps.latest.outputs.sync
         env:
           GH_TOKEN: ${{ github.token }}
         run: git -c credential.helper='!gh auth git-credential' push origin HEAD:refs/heads/sidebar
-      - name: Match the macOS packaging release and skip published builds
+      - name: Build missing platforms from the pinned commits
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-          UPSTREAM: ${{ steps.latest.outputs.sha }}
         run: |
-          mac=$(gh api repos/imputnet/helium-macos/releases/latest --jq .tag_name)
-          [[ $mac =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          platform=$(gh api "repos/imputnet/helium-macos/commits/$mac" --jq .sha)
-          base=$(gh api "repos/imputnet/helium-macos/contents/helium-chromium?ref=$platform" --jq .sha)
-          if [[ $base != "$UPSTREAM" ]]; then
-            echo 'Waiting for matching macOS packaging.' >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          code=$(git log -1 --first-parent --format=%H -- . ':(exclude)README.md' ':(exclude)docs/**')
-          tag="sidebar-$mac-${code:0:12}"
-          latest=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases \
-            --limit 1 --json tagName --jq '.[0].tagName // ""')
-          if [[ $latest == "$tag" ]]; then
-            echo "Already published $tag." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          {
-            echo "source=$(git rev-parse HEAD)"
-            echo "platform=$platform"
-            echo "upstream=$mac"
-            echo "version=${mac%.*}.$GITHUB_RUN_NUMBER"
-            echo "tag=$tag"
-          } >> "$GITHUB_OUTPUT"
+          lock=.github/helium.lock.json
+          git merge-base --is-ancestor "$(jq -er '.helium.commit' "$lock")" HEAD
+          version=$(python3 utils/helium_version.py --tree . --print)
+          test "$version" = "$(jq -er '.helium.tag' "$lock")"
+          echo "version=$version.$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
+          echo "source=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          code=$(git log -1 --first-parent --format=%H -- . ':(exclude)README.md' ':(exclude)docs/**' ':(exclude).github/workflows/**')
+          published=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --json tagName --jq '.[].tagName')
+          for os in linux macos; do
+            tag="sidebar-$version-${code:0:12}"
+            if [[ $os == linux ]]; then tag="linux-$tag"; fi
+            if ! grep -Fxq "$tag" <<< "$published"; then
+              commit=$(jq -er --arg repo "helium-$os" '.[$repo].commit' "$lock")
+              [[ $commit =~ ^[0-9a-f]{40}$ ]]
+              echo "$os=$commit" >> "$GITHUB_OUTPUT"
+              echo "${os}_tag=$tag" >> "$GITHUB_OUTPUT"
+            fi
+          done
 
-  build:
+  linux:
     needs: prepare
-    if: needs.prepare.outputs.source != ''
-    strategy:
-      matrix:
-        arch: [arm64, x86_64]
-    uses: ./.github/workflows/sidebar-macos.yml
+    if: needs.prepare.outputs.linux != ''
+    uses: ./.github/workflows/sidebar-build.yml
     with:
+      os: linux
       source: ${{ needs.prepare.outputs.source }}
-      platform: ${{ needs.prepare.outputs.platform }}
-      arch: ${{ matrix.arch }}
+      platform: ${{ needs.prepare.outputs.linux }}
+      arch: x86_64
 
-  publish:
-    needs: [prepare, build]
-    runs-on: macos-26
+  publish-linux:
+    needs: [prepare, linux]
+    runs-on: ubuntu-latest
     permissions:
       contents: write
     env:
-      TAG: ${{ needs.prepare.outputs.tag }}
+      TAG: ${{ needs.prepare.outputs.linux_tag }}
       VERSION: ${{ needs.prepare.outputs.version }}
       SOURCE: ${{ needs.prepare.outputs.source }}
     steps:
@@ -120,7 +105,64 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
-          pattern: sidebar-*
+          name: sidebar-linux-x86_64
+          path: assets
+      - run: sudo apt-get update && sudo apt-get install -y minisign
+      - name: Sign the Linux archive on a clean runner
+        env:
+          LINUX_SIGNING_KEY: ${{ secrets.LINUX_SIGNING_KEY }}
+        run: |
+          file="assets/helium-$VERSION-x86_64_linux.tar.xz"
+          xz -t "$file"
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$LINUX_SIGNING_KEY" > "$key"
+          minisign -S -s "$key" -m "$file" -t "$TAG ${file##*/}" -x "$file.minisig"
+          minisign -V -p .github/linux.pub -m "$file"
+      - name: Publish Linux without changing the latest macOS appcast
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch origin sidebar
+          git diff --quiet HEAD FETCH_HEAD -- . ':(exclude)README.md' ':(exclude)docs/**' ':(exclude).github/workflows/**'
+          file="assets/helium-$VERSION-x86_64_linux.tar.xz"
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --latest=false --target "$SOURCE" \
+            --title "Helium Sidebar $VERSION for Linux" \
+            --notes "Linux x86_64. Verify the archive with minisign and the public key in .github/linux.pub before installing." \
+            "$file" "$file.minisig"
+
+  macos:
+    needs: prepare
+    if: needs.prepare.outputs.macos != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x86_64]
+    uses: ./.github/workflows/sidebar-build.yml
+    with:
+      os: macos
+      source: ${{ needs.prepare.outputs.source }}
+      platform: ${{ needs.prepare.outputs.macos }}
+      arch: ${{ matrix.arch }}
+
+  publish-macos:
+    needs: [prepare, macos]
+    runs-on: macos-26-intel
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.prepare.outputs.macos_tag }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      SOURCE: ${{ needs.prepare.outputs.source }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.prepare.outputs.source }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: sidebar-macos-*
           merge-multiple: true
           path: assets
       - name: Verify Sparkle signing tools
@@ -136,10 +178,10 @@ jobs:
       - name: Publish both architectures together
         env:
           GH_TOKEN: ${{ github.token }}
-          UPSTREAM: ${{ needs.prepare.outputs.upstream }}
         run: |
           git fetch origin sidebar
-          git diff --quiet HEAD FETCH_HEAD -- . ':(exclude)README.md' ':(exclude)docs/**'
+          git diff --quiet HEAD FETCH_HEAD -- . ':(exclude)README.md' ':(exclude)docs/**' ':(exclude).github/workflows/**'
+          UPSTREAM=$(jq -er '.["helium-macos"].tag' .github/helium.lock.json)
           gh release create "$TAG" -R "$GITHUB_REPOSITORY" --latest --target "$SOURCE" \
             --title "Helium Sidebar $VERSION" \
             --notes "Based on Helium for macOS $UPSTREAM. Use arm64 for Apple silicon or x86_64 for Intel. Extract the ZIP and move Helium Sidebar to Applications. These builds are ad hoc signed, not Apple-notarized. Sparkle verifies updates with the fork’s signing key." \

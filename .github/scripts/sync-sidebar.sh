@@ -2,19 +2,33 @@
 # Merge a Helium release in a detached checkout. Only the caller can publish it.
 set -euo pipefail
 
-release=$(git rev-parse --verify "$1^{commit}")
-if git merge-base --is-ancestor "$release" HEAD; then
+lock=.github/helium.lock.json
+base=$(jq -er '.helium.commit' "$lock")
+release=$(jq -er '.helium.commit' "$1")
+tag=$(jq -er '.helium.tag' "$1")
+if [[ $release == "$base" ]]; then
   echo 'Helium release already applied.'
   exit 0
 fi
+[[ $release =~ ^[0-9a-f]{40}$ && $tag =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+[[ $(git merge-base HEAD "$release") == "$base" ]]
 if git symbolic-ref -q HEAD || ! git diff --quiet HEAD; then
   echo 'Run in a clean, detached checkout.' >&2
   exit 1
 fi
 
 work=$(mktemp -d)
-trap 'if git rev-parse -q --verify MERGE_HEAD >/dev/null; then git merge --abort; fi; rm -rf "$work"' EXIT
-base=$(git merge-base HEAD "$release")
+cleanup() {
+  if git rev-parse -q --verify MERGE_HEAD >/dev/null; then
+    git restore --source=HEAD --staged --worktree -- README.md patches/series i18n/source.gen.json
+    while read -r patch; do
+      git restore --source=HEAD --staged --worktree -- "patches/$patch"
+    done < "$work/sidebar"
+    git merge --abort
+  fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
 git show "$base:patches/series" > "$work/upstream"
 lines=$(wc -l < "$work/upstream")
 head -n "$lines" patches/series | cmp - "$work/upstream"
@@ -25,12 +39,13 @@ sed '/^<!-- Upstream Helium README -->$/q' README.md > "$work/header"
 
 git merge --no-ff --no-commit "$release" || git rev-parse --verify MERGE_HEAD
 # A release must not replace the workflows that control signing and publishing.
-git restore --source=HEAD --staged --worktree -- .github/workflows
+git restore --source=HEAD --staged --worktree -- .github
 git restore --source="$release" --staged --worktree -- README.md patches/series i18n/source.gen.json
 if [[ -n $(git ls-files -u) ]]; then
   git diff --name-only --diff-filter=U >&2
   exit 1
 fi
+[[ $(python3 utils/helium_version.py --tree . --print) == "$tag" ]]
 cat "$work/header" > README.md
 git show "$release:README.md" >> README.md
 last=$(awk 'NF && $1 !~ /^#/ {last=$1} END {print last}' patches/series)
@@ -62,5 +77,6 @@ python3 devutils/i18n_lint.py
 python3 devutils/lint.py
 python3 devutils/validate_config.py
 python3 devutils/validate_patches.py -l "$src" -v
-git add README.md patches/series i18n/source.gen.json
-git commit -m "merge: update sidebar to Helium $(python3 utils/helium_version.py --tree . --print)"
+cp "$1" "$lock"
+git add "$lock" README.md patches/series i18n/source.gen.json
+git commit -m "merge: update sidebar to Helium $tag ($release)"
