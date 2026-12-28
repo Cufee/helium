@@ -128,6 +128,7 @@ END_METADATA
 }  // namespace
 
 HeliumSidebarTabsHeaderView::HeliumSidebarTabsHeaderView(
+    Section section,
     BrowserWindowInterface* browser_window) {
   auto* const layout = SetLayoutManager(std::make_unique<views::FlexLayout>());
   layout->SetOrientation(views::LayoutOrientation::kHorizontal)
@@ -135,7 +136,9 @@ HeliumSidebarTabsHeaderView::HeliumSidebarTabsHeaderView(
       .SetCollapseMargins(true);
 
   label_ = AddChildView(std::make_unique<views::Label>(
-      l10n_util::GetStringUTF16(IDS_HELIUM_SIDEBAR_TABS_HEADING),
+      l10n_util::GetStringUTF16(section == Section::kPinned
+                                   ? IDS_HELIUM_SIDEBAR_PINNED_HEADING
+                                   : IDS_HELIUM_SIDEBAR_TABS_HEADING),
       views::style::CONTEXT_LABEL, views::style::STYLE_BODY_5_MEDIUM));
   label_->SetEnabledColor(kColorToolbarButtonIconInactive);
   label_->SetHorizontalAlignment(gfx::ALIGN_TO_HEAD);
@@ -157,6 +160,9 @@ HeliumSidebarTabsHeaderView::HeliumSidebarTabsHeaderView(
       views::FlexSpecification(views::MinimumFlexSizeRule::kScaleToZero,
                                views::MaximumFlexSizeRule::kUnbounded));
 
+  if (section == Section::kPinned) {
+    return;
+  }
   tab_search_button_ =
       AddChildView(std::make_unique<SidebarTabSearchButton>(browser_window));
 

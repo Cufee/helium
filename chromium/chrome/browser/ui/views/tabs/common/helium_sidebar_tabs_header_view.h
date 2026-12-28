@@ -16,14 +16,14 @@ namespace views {
 class Label;
 }  // namespace views
 
-// Section heading ("Tabs") displayed between pinned and regular tabs when the
-// toolbar is hosted in the vertical sidebar, with an optional trailing Tab
-// Search button slot.
+// Only the regular tabs heading hosts Tab Search.
 class HeliumSidebarTabsHeaderView final : public views::View {
   METADATA_HEADER(HeliumSidebarTabsHeaderView, views::View)
 
  public:
-  explicit HeliumSidebarTabsHeaderView(BrowserWindowInterface* browser_window);
+  enum class Section { kPinned, kTabs };
+  HeliumSidebarTabsHeaderView(Section section,
+                              BrowserWindowInterface* browser_window);
   HeliumSidebarTabsHeaderView(const HeliumSidebarTabsHeaderView&) = delete;
   HeliumSidebarTabsHeaderView& operator=(const HeliumSidebarTabsHeaderView&) =
       delete;

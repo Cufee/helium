@@ -1941,14 +1941,20 @@
   {
     "name": "IDS_SETTINGS_SIDEBAR_TOOLBAR",
     "source": "chrome/app/settings_strings.grdp",
-    "context": "Label for the toggle that moves the toolbar into the vertical tabs sidebar.",
-    "message": "Show toolbar in sidebar"
+    "context": "Label for the toggle that hides the top toolbar in the vertical layout.",
+    "message": "Hide top toolbar"
   },
   {
     "name": "IDS_SETTINGS_SIDEBAR_TOOLBAR_DESCRIPTION",
     "source": "chrome/app/settings_strings.grdp",
-    "context": "Explains the toolbar layout and how to reveal the hidden sidebar.",
-    "message": "Move the address bar and buttons into the sidebar. To reveal a hidden sidebar, move the pointer to the window edge."
+    "context": "Explains where the toolbar moves and how the top edge behaves.",
+    "message": "Move the address bar and pinned extensions to the sidebar. Hovering at the top won’t bring the toolbar back."
+  },
+  {
+    "name": "IDS_HELIUM_SIDEBAR_PINNED_HEADING",
+    "source": "chrome/app/generated_resources.grd",
+    "context": "Heading above the list of pinned tabs in the vertical sidebar.",
+    "message": "Pinned"
   },
   {
     "name": "IDS_CXMENU_NO_CONTAINER",

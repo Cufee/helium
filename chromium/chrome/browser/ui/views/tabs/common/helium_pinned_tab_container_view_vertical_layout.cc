@@ -40,10 +40,11 @@ gfx::Size PinnedTabContainerViewVerticalLayout::GetMinimumSize(
       (collapse_state != tabs::VerticalTabStripCollapseState::kExpanded ? 1.5f
                                                                         : 1.0f),
       static_cast<float>(num_children));
+  const auto row_height = PinnedTabContainerView().use_tab_rows_
+                              ? LayoutConstant::kVerticalTabHeight
+                              : LayoutConstant::kVerticalTabPinnedHeight;
   const int min_height =
-      base::ClampCeil(
-          GetLayoutConstant(LayoutConstant::kVerticalTabPinnedHeight) *
-          min_rows) +
+      base::ClampCeil(GetLayoutConstant(row_height) * min_rows) +
       (min_rows > 1 ? PinnedTabContainerView::kTabPadding : 0) +
       PinnedTabContainerView().GetInsets().height();
   return gfx::Size(GetLayoutConstant(LayoutConstant::kVerticalTabMinWidth),
@@ -88,7 +89,10 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
       collapse_state == tabs::VerticalTabStripCollapseState::kCollapsed
           ? GetLayoutConstant(LayoutConstant::kVerticalTabMinWidth)
           : PinnedTabContainerView::kUncollapsedTabMinWidth;
-  int slots_per_row = total_slots;
+  const bool single_column =
+      PinnedTabContainerView().use_tab_rows_ ||
+      collapse_state == tabs::VerticalTabStripCollapseState::kCollapsed;
+  int slots_per_row = single_column ? 1 : total_slots;
   std::optional<int> row_width;
 
   // If the width is bounded, calculate how many slots fit on a row, and spread
@@ -97,11 +101,7 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
   if (size_bounds.width().is_bounded() && size_bounds.width().value() > 0) {
     row_width = size_bounds.width().value() - insets.width();
 
-    // When we are in collapsed state, only one child should be shown per row.
-    // During collapse animation and other cases, fit as many as possible.
-    if (collapse_state == tabs::VerticalTabStripCollapseState::kCollapsed) {
-      slots_per_row = 1;
-    } else {
+    if (!single_column) {
       const int max_slots_per_row = std::max(
           1, (*row_width - slot_width) /
                      (slot_width + PinnedTabContainerView::kTabPadding) +

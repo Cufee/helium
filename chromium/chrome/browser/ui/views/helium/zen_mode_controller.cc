@@ -126,12 +126,10 @@ void ZenModeController::OnWindowDeactivated() {
 }
 
 float ZenModeController::GetTopChromeRevealRatio() const {
-  if (!enabled_) {
-    return 1.f;
+  if (view_->IsToolbarInSidebar()) {
+    return 0.f;
   }
-
-  return view_->IsToolbarInSidebar() ? 0.f
-                                     : top_chrome_animation_.GetCurrentValue();
+  return enabled_ ? top_chrome_animation_.GetCurrentValue() : 1.f;
 }
 
 float ZenModeController::GetSideChromeRevealRatio() const {

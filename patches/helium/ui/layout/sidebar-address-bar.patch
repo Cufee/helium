@@ -22,11 +22,11 @@
      <message name="IDS_SETTINGS_TAB_STRIP_RIGHT_ALIGN" desc="Label for the toggle that displays vertical tabs on the right side of the browser window.">
        Show vertical tabs on right side
      </message>
-+    <message name="IDS_SETTINGS_SIDEBAR_TOOLBAR" desc="Label for the toggle that moves the toolbar into the vertical tabs sidebar.">
-+      Show toolbar in sidebar
++    <message name="IDS_SETTINGS_SIDEBAR_TOOLBAR" desc="Label for the toggle that hides the top toolbar in the vertical layout.">
++      Hide top toolbar
 +    </message>
-+    <message name="IDS_SETTINGS_SIDEBAR_TOOLBAR_DESCRIPTION" desc="Explains the toolbar layout and how to reveal the hidden sidebar.">
-+      Move the address bar and buttons into the sidebar. To reveal a hidden sidebar, move the pointer to the window edge.
++    <message name="IDS_SETTINGS_SIDEBAR_TOOLBAR_DESCRIPTION" desc="Explains where the toolbar moves and how the top edge behaves.">
++      Move the address bar and pinned extensions to the sidebar. Hovering at the top won’t bring the toolbar back.
 +    </message>
      <message name="IDS_SETTINGS_HORIZONTAL_TAB_SCROLL_BUTTONS" desc="Label for the toggle that shows scroll buttons in the horizontal tab strip when unpinned tabs overflow it.">
        Show scroll buttons when tabs don't fit

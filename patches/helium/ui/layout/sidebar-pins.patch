@@ -1,0 +1,369 @@
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -1904,6 +1904,9 @@ are declared in tools/grit/grit_args.gni
+       <message name="IDS_HELIUM_PIN_SIDEBAR" desc="Tooltip and accessible name of the button that keeps the floating sidebar visible.">
+         Pin sidebar
+       </message>
++      <message name="IDS_HELIUM_SIDEBAR_PINNED_HEADING" desc="Heading above the list of pinned tabs in the vertical sidebar.">
++        Pinned
++      </message>
+       <message name="IDS_HELIUM_SIDEBAR_TABS_HEADING" desc="Heading label above the regular tabs list in the vertical sidebar.">
+         Tabs
+       </message>
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -665,6 +665,13 @@ gfx::Size VerticalTabStripRegionView::Ge
+         tabs_header_height =
+             header->GetPreferredSize().height() +
+             GetLayoutConstant(LayoutConstant::kHeliumBasePadding);
++        if (const auto* pins = tab_strip->GetPinnedTabsContainer();
++            pins && !pins->children().empty()) {
++          tabs_header_height =
++              2 * tabs_header_height + pins->GetMinimumSize().height() +
++              GetLayoutConstant(
++                  LayoutConstant::kVerticalTabStripHorizontalPadding);
++        }
+       }
+     }
+     min_size.set_height(
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view_browsertest.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view_browsertest.cc
+@@ -55,16 +55,19 @@
+ #include "chrome/browser/ui/views/interaction/browser_elements_views.h"
+ #include "chrome/browser/ui/views/location_bar/location_bar_view.h"
+ #include "chrome/browser/ui/views/tab_search_bubble_host.h"
++#include "chrome/browser/ui/views/tabs/common/helium_sidebar_tabs_header_view.h"
+ #include "chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h"
+ #include "chrome/browser/ui/views/tabs/common/root_tab_collection_node.h"
+ #include "chrome/browser/ui/views/tabs/common/split_tab_view.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_collection_node.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_drag_handler.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.h"
++#include "chrome/browser/ui/views/tabs/common/tab_view.h"
+ #include "chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h"
+ #include "chrome/browser/ui/views/tabs/dragging/drag_session_data.h"
+ #include "chrome/browser/ui/views/tabs/dragging/helium_pins_drag_util.h"
+ #include "chrome/browser/ui/views/tabs/dragging/tab_drag_target.h"
++#include "chrome/browser/ui/views/tabs/tab/tab_title.h"
+ #include "chrome/browser/ui/views/tabs/tab_strip.h"
+ #include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_bottom_container.h"
+ #include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_focus_swipe_controller.h"
+@@ -2350,6 +2353,10 @@ IN_PROC_BROWSER_TEST_F(VerticalTabStripR
+     prefs->SetBoolean(prefs::kHeliumVerticalRightAligned, right);
+     RunScheduledLayouts();
+     ASSERT_TRUE(view->zen_mode().IsSideChromePinned());
++    view->zen_mode().UpdateRevealForDrag(gfx::Point(view->width() / 2, 1));
++    RunScheduledLayouts();
++    EXPECT_FLOAT_EQ(view->zen_mode().GetTopChromeRevealRatio(), 0.0f);
++    EXPECT_EQ(view->top_container()->height(), 0);
+     const int pinned_width = view->GetActiveContentsWebView()->width();
+     PressCollapseButton();
+     RunScheduledLayouts();
+@@ -3554,6 +3561,9 @@ IN_PROC_BROWSER_TEST_F(
+   // Case 1: 0 pinned tabs -> heading is visible above regular tabs, no divider,
+   // and regular tab positions stay identical across search icon visibility.
+   EXPECT_EQ(pinned_scroll->height(), 0);
++  auto* const pinned_header = tab_strip_view()->sidebar_pinned_header();
++  ASSERT_TRUE(pinned_header);
++  EXPECT_FALSE(pinned_header->IsDrawn());
+   EXPECT_TRUE(header->IsDrawn());
+   EXPECT_EQ(region_view()->tabs_separator_for_testing(), nullptr);
+   EXPECT_LE(header->GetBoundsInScreen().bottom(),
+@@ -3587,6 +3597,18 @@ IN_PROC_BROWSER_TEST_F(
+   }
+   RunScheduledLayouts();
+   EXPECT_GT(pinned_scroll->height(), 0);
++  EXPECT_TRUE(pinned_header->IsDrawn());
++  EXPECT_EQ(pinned_header->label()->GetText(),
++            l10n_util::GetStringUTF16(IDS_HELIUM_SIDEBAR_PINNED_HEADING));
++  EXPECT_LE(pinned_header->GetBoundsInScreen().bottom(),
++            pinned_scroll->GetBoundsInScreen().y());
++  EXPECT_FALSE(pinned_scroll->contents()->GetBorder());
++  auto* first_pin = views::AsViewClass<TabView>(GetTabViewAt(0));
++  ASSERT_TRUE(first_pin);
++  EXPECT_TRUE(first_pin->title_for_testing()->IsDrawn());
++  EXPECT_GT(first_pin->title_for_testing()->width(), 0);
++  EXPECT_EQ(first_pin->width(), pinned_scroll->contents()->width());
++  EXPECT_LE(first_pin->bounds().bottom(), GetTabViewAt(1)->y());
+   EXPECT_EQ(unpinned_scroll->height(), 0);
+   EXPECT_TRUE(header->IsDrawn());
+   EXPECT_EQ(region_view()->tabs_separator_for_testing(), nullptr);
+@@ -3646,6 +3668,12 @@ IN_PROC_BROWSER_TEST_F(
+   EXPECT_EQ(GetTabViewAt(0)->GetBoundsInScreen(), pinned_tab_bounds);
+   EXPECT_EQ(GetTabViewAt(first_unpinned_index)->GetBoundsInScreen(),
+             regular_tab_bounds);
++
++  prefs->SetBoolean(prefs::kHeliumSidebarToolbar, false);
++  RunScheduledLayouts();
++  EXPECT_FALSE(tab_strip_view()->sidebar_pinned_header()->IsDrawn());
++  EXPECT_TRUE(tab_strip_view()->GetPinnedTabsContainer()->GetBorder());
++  EXPECT_EQ(GetTabViewAt(0)->y(), GetTabViewAt(1)->y());
+ }
+ 
+ IN_PROC_BROWSER_TEST_F(VerticalTabStripRegionViewTest,
+--- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
++++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
+@@ -81,20 +81,10 @@ PinnedTabContainerView::PinnedTabContain
+                      base::Unretained(this)));
+ 
+   if (orientation_ == TabStripOrientation::kVertical) {
+-    // The pins are outlined like the contents of the window. The outline
+-    // follows the corners of the pins inside it.
+-    const int corner_radius =
+-        GetLayoutConstant(LayoutConstant::kVerticalTabCornerRadius) +
+-        kBorderPadding + kBorderThickness;
+-    SetBorder(views::CreatePaddedBorder(
+-        views::CreateRoundedRectBorder(kBorderThickness, corner_radius,
+-                                       kColorToolbarContentAreaSeparator),
+-        gfx::Insets(kBorderPadding)));
+-
++    SetUseTabRows(false);
+     auto* state_controller =
+         collection_node_->GetController()->GetStateController();
+     CHECK(state_controller);
+-    OnCollapseStateChanged(state_controller->GetCollapseState());
+     collapsed_state_changed_subscription_ =
+         state_controller->RegisterOnCollapseChanged(
+             base::BindRepeating(&PinnedTabContainerView::OnCollapseStateChanged,
+@@ -104,6 +94,24 @@ PinnedTabContainerView::PinnedTabContain
+ 
+ PinnedTabContainerView::~PinnedTabContainerView() = default;
+ 
++void PinnedTabContainerView::SetUseTabRows(bool use_tab_rows) {
++  use_tab_rows_ = use_tab_rows;
++  if (use_tab_rows) {
++    SetBorder(nullptr);
++  } else {
++    // The pins are outlined like the contents of the window. The outline
++    // follows the corners of the pins inside it.
++    const int corner_radius =
++        GetLayoutConstant(LayoutConstant::kVerticalTabCornerRadius) +
++        kBorderPadding + kBorderThickness;
++    SetBorder(views::CreatePaddedBorder(
++        views::CreateRoundedRectBorder(kBorderThickness, corner_radius,
++                                       kColorToolbarContentAreaSeparator),
++        gfx::Insets(kBorderPadding)));
++  }
++  OnCollapseStateChanged(GetTabStripCollapseState());
++}
++
+ void PinnedTabContainerView::LayoutManager::OnInstalled(views::View* host) {
+   CHECK(IsViewClass<class PinnedTabContainerView>(host));
+ }
+@@ -161,7 +169,8 @@ PinnedTabContainerView::GetLinkDropIndex
+     }
+   } else {
+     auto collapse_state = GetTabStripCollapseState();
+-    if (collapse_state != tabs::VerticalTabStripCollapseState::kExpanded) {
++    if (use_tab_rows_ ||
++        collapse_state != tabs::VerticalTabStripCollapseState::kExpanded) {
+       if (auto index = GetLinkDropIndexForCollapsed(loc_in_container)) {
+         return index;
+       }
+@@ -296,7 +305,8 @@ void PinnedTabContainerView::OnCollapseS
+     tabs::VerticalTabStripCollapseState state) {
+   // Collapsed state only exists for the vertical orientation.
+   CHECK_EQ(orientation_, TabStripOrientation::kVertical);
+-  set_drag_axes(state == tabs::VerticalTabStripCollapseState::kCollapsed
++  set_drag_axes(use_tab_rows_ ||
++                        state == tabs::VerticalTabStripCollapseState::kCollapsed
+                     ? DragAxes::kVerticalOnly
+                     : DragAxes::kBoth);
+   InvalidateLayout();
+--- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h
++++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h
+@@ -54,6 +54,8 @@ class PinnedTabContainerView
+   std::optional<BrowserRootView::DropIndex> GetLinkDropIndex(
+       const gfx::Point& loc_in_container);
+ 
++  void SetUseTabRows(bool use_tab_rows);
++
+  private:
+   friend class PinnedTabContainerViewVerticalLayout;
+   friend class PinnedTabContainerViewHorizontalLayout;
+@@ -92,6 +94,7 @@ class PinnedTabContainerView
+   const TabStripOrientation orientation_;
+   raw_ptr<TabCollectionNode> collection_node_ = nullptr;
+   const raw_ref<TabCollectionAnimatingLayoutManager> layout_manager_;
++  bool use_tab_rows_ = false;
+ 
+   base::CallbackListSubscription node_destroyed_subscription_;
+   base::CallbackListSubscription collapsed_state_changed_subscription_;
+--- a/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
+@@ -244,6 +244,12 @@ TabStripView::TabStripView(TabCollection
+   GetViewAccessibility().SetRole(ax::mojom::Role::kTabList);
+   GetViewAccessibility().SetIsMultiselectable(true);
+ 
++  if (orientation_ == TabStripOrientation::kVertical) {
++    sidebar_pinned_header_ =
++        AddChildView(std::make_unique<HeliumSidebarTabsHeaderView>(
++            HeliumSidebarTabsHeaderView::Section::kPinned, nullptr));
++    sidebar_pinned_header_->SetVisible(false);
++  }
+   pinned_tabs_scroll_view_ = AddChildView(std::make_unique<views::ScrollView>(
+       views::ScrollView::ScrollWithLayers::kEnabled));
+   SetScrollViewProperties(pinned_tabs_scroll_view_);
+@@ -255,6 +261,7 @@ TabStripView::TabStripView(TabCollection
+             : nullptr;
+     sidebar_tabs_header_ =
+         AddChildView(std::make_unique<HeliumSidebarTabsHeaderView>(
++            HeliumSidebarTabsHeaderView::Section::kTabs,
+             browser_view ? browser_view->browser() : nullptr));
+     sidebar_tabs_header_->SetVisible(false);
+   }
+@@ -728,6 +735,9 @@ void TabStripView::SetShowSidebarTabsHea
+     return;
+   }
+   show_sidebar_tabs_header_ = show;
++  if (pinned_tabs_container_view_) {
++    pinned_tabs_container_view_->SetUseTabRows(show);
++  }
+   sidebar_tabs_header_->SetVisible(show);
+ }
+ 
+@@ -812,6 +822,9 @@ views::View* TabStripView::AddScrollView
+   CHECK(container);
+   CHECK(!pinned_tabs_container_view_);
+   pinned_tabs_container_view_ = container;
++  if (show_sidebar_tabs_header_) {
++    container->SetUseTabRows(true);
++  }
+   return pinned_tabs_scroll_view_->SetContents(std::move(view));
+ }
+ 
+--- a/chrome/browser/ui/views/tabs/common/tab_strip_view.h
++++ b/chrome/browser/ui/views/tabs/common/tab_strip_view.h
+@@ -70,6 +70,9 @@ class TabStripView final : public views:
+   views::ScrollView* unpinned_tabs_scroll_view() const {
+     return unpinned_tabs_scroll_view_;
+   }
++  HeliumSidebarTabsHeaderView* sidebar_pinned_header() const {
++    return sidebar_pinned_header_;
++  }
+   HeliumSidebarTabsHeaderView* sidebar_tabs_header() const {
+     return sidebar_tabs_header_;
+   }
+@@ -202,6 +205,7 @@ class TabStripView final : public views:
+   raw_ptr<HorizontalTabStripOverflowIndicatorView>
+       pinned_right_overflow_indicator_ = nullptr;
+   raw_ptr<views::Separator> tabs_separator_ = nullptr;
++  raw_ptr<HeliumSidebarTabsHeaderView> sidebar_pinned_header_ = nullptr;
+   raw_ptr<HeliumSidebarTabsHeaderView> sidebar_tabs_header_ = nullptr;
+   raw_ptr<views::ScrollView> unpinned_tabs_scroll_view_ = nullptr;
+   raw_ptr<UnpinnedTabContainerView> unpinned_tabs_container_view_ = nullptr;
+--- a/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc
+@@ -303,6 +303,17 @@ views::ProposedLayout TabStripViewLayout
+                  : std::max(0, header_bottom_gap - kNewTabButtonTopGap))
+           : 0;
+ 
++  const bool show_pinned_header =
++      show_tabs_header && pinned_preferred_height > 0;
++  if (auto* header = tab_strip_view->sidebar_pinned_header()) {
++    const gfx::Rect bounds(region_horizontal_padding, y, tabs_header_width,
++                           tabs_header_height);
++    layouts.child_layouts.emplace_back(header, show_pinned_header, bounds);
++    if (show_pinned_header) {
++      y += tabs_header_height + header_bottom_gap;
++    }
++  }
++
+   // Without unpinned tabs (and without a Tabs heading between them), the pins
+   // are spaced from the new tab button, which already has a gap above it.
+   const int pinned_bottom_padding =
+@@ -314,7 +325,7 @@ views::ProposedLayout TabStripViewLayout
+   // pinned and unpinned containers.
+   int remaining_height = 0;
+   if (size_bounds.height().is_bounded()) {
+-    remaining_height = size_bounds.height().value();
++    remaining_height = size_bounds.height().value() - y;
+     if (pinned_preferred_height != 0) {
+       remaining_height -= pinned_bottom_padding;
+     }
+--- a/chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.cc
+@@ -8,6 +8,8 @@
+ #include "chrome/browser/glic/browser_ui/tab_underline_view.h"
+ #include "chrome/browser/ui/layout_constants.h"
+ #include "chrome/browser/ui/tabs/vertical_tab_strip_state.h"
++#include "chrome/browser/ui/views/tabs/common/tab_strip_utils.h"
++#include "chrome/browser/ui/views/tabs/common/tab_strip_view.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_view.h"
+ #include "chrome/browser/ui/views/tabs/shared/tab_strip_types.h"
+ #include "chrome/browser/ui/views/tabs/tab/alert_indicator_button.h"
+@@ -50,9 +52,12 @@ views::ProposedLayout TabViewVerticalLay
+     const views::SizeBounds& size_bounds) const {
+   const int width =
+       size_bounds.width().value_or(tabs::kVerticalTabStripUncollapsedMaxWidth);
+-  const int height = GetLayoutConstant(
+-      TabView().pinned_ ? LayoutConstant::kVerticalTabPinnedHeight
+-                        : LayoutConstant::kVerticalTabHeight);
++  const auto* strip = TabView().pinned_ ? GetTabStripView(&TabView()) : nullptr;
++  const bool compact_pin =
++      TabView().pinned_ && !(strip && strip->show_sidebar_tabs_header());
++  const int height =
++      GetLayoutConstant(compact_pin ? LayoutConstant::kVerticalTabPinnedHeight
++                                    : LayoutConstant::kVerticalTabHeight);
+   views::ProposedLayout layouts;
+   layouts.host_size = gfx::Size(width, height);
+ 
+@@ -61,7 +66,7 @@ views::ProposedLayout TabViewVerticalLay
+ 
+   // If the tab is collapsed but animating with a wider width then we shouldn't
+   // center the contents.
+-  const bool is_centered = (TabView().pinned_ || TabView().collapsed_) &&
++  const bool is_centered = (compact_pin || TabView().collapsed_) &&
+                            !TabView().IsInExpandOnHover(width);
+ 
+   int placed_children = 0;
+@@ -71,7 +76,7 @@ views::ProposedLayout TabViewVerticalLay
+             ? (placed_children == 0)
+             : (child.min_width + child.padding < bounds_remaining.width() ||
+                placed_children < 2);
+-    const bool is_child_visible = IsChildVisible(child.view, width);
++    const bool is_child_visible = IsChildVisible(child.view, width, compact_pin);
+     if (is_child_visible && can_render_child) {
+       layouts.child_layouts.emplace_back(
+           child.view.get(), is_child_visible,
+@@ -144,11 +149,10 @@ gfx::Rect TabViewVerticalLayout::GetChil
+ }
+ 
+ bool TabViewVerticalLayout::IsChildVisible(const views::View* child_view,
+-                                           const int width) const {
++                                           const int width,
++                                           bool compact_pin) const {
+   if (child_view == TabView().title_) {
+-    // Pinned titles should be visible in the expand on hover state when the
+-    // width is sufficient to show the title.
+-    return !TabView().pinned_ || TabView().IsInExpandOnHover(width);
++    return !compact_pin || TabView().IsInExpandOnHover(width);
+   }
+ 
+   if (child_view == TabView().alert_indicator_) {
+@@ -164,10 +168,9 @@ bool TabViewVerticalLayout::IsChildVisib
+   }
+ 
+   if (child_view == TabView().icon_) {
+-    const bool should_hide_icon_for_alert =
+-        TabView().pinned_ || TabView().collapsed_;
++    const bool should_hide_icon_for_alert = compact_pin || TabView().collapsed_;
+     return !should_hide_icon_for_alert ||
+-           !IsChildVisible(TabView().alert_indicator_, width);
++           !IsChildVisible(TabView().alert_indicator_, width, compact_pin);
+   }
+ 
+   if (child_view == TabView().close_button_) {
+--- a/chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.h
++++ b/chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.h
+@@ -44,7 +44,9 @@ class TabViewVerticalLayout : public Tab
+                            const bool center) const;
+ 
+   // Calculates the visibility of child view based on various states.
+-  bool IsChildVisible(const views::View* child, const int width) const;
++  bool IsChildVisible(const views::View* child,
++                      int width,
++                      bool compact_pin) const;
+ 
+   // Ordered vector of children to be rendered in the tab.
+   std::vector<TabChildConfig> tab_children_configs_;
