@@ -38,6 +38,7 @@ class ZenModeController : public ui::EventObserver,
   bool IsEnabled() const;
   float GetTopChromeRevealRatio() const;
   float GetSideChromeRevealRatio() const;
+  float GetCaptionButtonsRevealRatio() const;
   bool IsSideChromePinned() const;
   bool IsTopChromePinned() const;
 
@@ -87,6 +88,7 @@ class ZenModeController : public ui::EventObserver,
   void OnTopChromePinnedPrefChanged();
   void UpdatePinnedChromeLayout();
   void UpdateTopChromeLayout();
+  void UpdateCaptionButtonsOpacity();
   void UpdateEventMonitor(bool enabled);
   void StartCollapseTimer(base::TimeDelta delay);
   bool IsLeavingSideGap(const gfx::Point& previous_point,
@@ -98,7 +100,7 @@ class ZenModeController : public ui::EventObserver,
   bool IsSidebarOnRight() const;
   bool IsPointInTopChromeBounds(const gfx::Point& point) const;
   bool IsPointInSideChromeBounds(const gfx::Point& point) const;
-  bool HasOpenBubbleFromTopContainer() const;
+  bool HasOpenBubbleFromToolbarContainer() const;
   bool GetCursorLocationInBrowserView(gfx::Point* cursor_location) const;
 
   const raw_ref<BrowserView> view_;

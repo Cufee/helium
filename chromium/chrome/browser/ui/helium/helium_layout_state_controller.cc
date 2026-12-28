@@ -22,7 +22,8 @@ HeliumLayoutStateController::HeliumLayoutStateController(
   pref_change_registrar_.Init(pref_service_);
 
   pref_change_registrar_.AddMultiple(
-      {prefs::kHeliumLayout, prefs::kHeliumZenMode},
+      {prefs::kHeliumLayout, prefs::kHeliumZenMode,
+       prefs::kHeliumToolbarInSidebar},
       base::BindRepeating(&HeliumLayoutStateController::NotifyStateChanged,
                           base::Unretained(this)));
 }
@@ -53,6 +54,11 @@ bool HeliumLayoutStateController::IsDynamicLayout() const {
 
 bool HeliumLayoutStateController::IsZenModeEnabled() const {
   return pref_service_->GetBoolean(prefs::kHeliumZenMode);
+}
+
+bool HeliumLayoutStateController::IsToolbarInSidebar() const {
+  return IsVerticalLayout() &&
+         pref_service_->GetBoolean(prefs::kHeliumToolbarInSidebar);
 }
 
 void HeliumLayoutStateController::SetBrowserLayout(HeliumLayoutType layout) {

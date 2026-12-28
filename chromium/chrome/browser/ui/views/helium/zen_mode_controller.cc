@@ -140,14 +140,26 @@ float ZenModeController::GetSideChromeRevealRatio() const {
   return side_chrome_animation_.GetCurrentValue();
 }
 
+float ZenModeController::GetCaptionButtonsRevealRatio() const {
+  return view_->IsToolbarInSidebar() &&
+                 !view_->GetHeightOfCaptionButtonsOppositeSidebar()
+             ? GetSideChromeRevealRatio()
+             : GetTopChromeRevealRatio();
+}
+
+// A sidebar with the toolbar is the only chrome, so zen mode itself hides it.
 bool ZenModeController::IsSideChromePinned() const {
-  return enabled_ && view_->GetProfile()->GetPrefs()->GetBoolean(
-                         prefs::kHeliumZenModeSidebarPinned);
+  const PrefService* const prefs = view_->GetProfile()->GetPrefs();
+  return enabled_ &&
+         (view_->IsToolbarInSidebar()
+              ? !prefs->GetBoolean(prefs::kHeliumZenMode)
+              : prefs->GetBoolean(prefs::kHeliumZenModeSidebarPinned));
 }
 
 bool ZenModeController::IsTopChromePinned() const {
-  return enabled_ && view_->GetProfile()->GetPrefs()->GetBoolean(
-                         prefs::kHeliumZenModeTopChromePinned);
+  return enabled_ && !view_->IsToolbarInSidebar() &&
+         view_->GetProfile()->GetPrefs()->GetBoolean(
+             prefs::kHeliumZenModeTopChromePinned);
 }
 
 void ZenModeController::ToggleSideChrome() {
@@ -156,8 +168,12 @@ void ZenModeController::ToggleSideChrome() {
   }
 
   const bool was_pinned = IsSideChromePinned();
-  view_->GetProfile()->GetPrefs()->SetBoolean(
-      prefs::kHeliumZenModeSidebarPinned, !was_pinned);
+  PrefService* const prefs = view_->GetProfile()->GetPrefs();
+  if (view_->IsToolbarInSidebar()) {
+    prefs->SetBoolean(prefs::kHeliumZenMode, was_pinned);
+  } else {
+    prefs->SetBoolean(prefs::kHeliumZenModeSidebarPinned, !was_pinned);
+  }
 }
 
 void ZenModeController::ToggleTopChrome() {
@@ -217,12 +233,14 @@ void ZenModeController::UpdatePinnedChromeLayout() {
   }
 
   UpdateCollapseButtonVisibility();
+  UpdateCaptionButtonsOpacity();
   view_->InvalidateLayout();
 }
 
 // Unpinned sidebar floats in zen mode, so we make sure that VTS is usable
 // in that state by uncollapsing it while it floats. It collapses again once
-// the sidebar is pinned or zen mode is turned off.
+// the sidebar is pinned or zen mode is turned off. A sidebar with the toolbar
+// never collapses.
 void ZenModeController::UpdateTabStripCollapse() {
   // Collapse requests only take effect while the tab strip exists.
   auto* controller =
@@ -233,7 +251,8 @@ void ZenModeController::UpdateTabStripCollapse() {
   }
 
   const bool floating =
-      enabled_ && !IsSideChromePinned() && view_->ShouldDrawVerticalTabStrip();
+      enabled_ && (view_->IsToolbarInSidebar() || !IsSideChromePinned()) &&
+      view_->ShouldDrawVerticalTabStrip();
   if (floating == uncollapsed_tab_strip_) {
     return;
   }
@@ -261,8 +280,14 @@ void ZenModeController::UpdateState() {
   const bool mode_enabled = IsEnabled();
   UpdateEventMonitor(mode_enabled);
 
+  if (view_->IsToolbarInSidebar()) {
+    top_chrome_animation_.Reset(0);
+  }
+
   if (enabled_ == mode_enabled) {
-    if (enabled_) {
+    if (view_->IsToolbarInSidebar()) {
+      OnSideChromePinnedPrefChanged();
+    } else if (enabled_) {
       UpdateRevealFromCursor();
     }
 
@@ -290,12 +315,9 @@ void ZenModeController::UpdateState() {
 
   UpdateTabStripCollapse();
   UpdateCollapseButtonVisibility();
+  UpdateCaptionButtonsOpacity();
 
   if (!enabled_) {
-    if (auto* frame_view = view_->GetFrameView()) {
-      frame_view->SetCaptionButtonsOpacity(1.0f);
-    }
-
     if (!top_chrome_animation_.IsShowing()) {
       top_chrome_animation_.Show();
     }
@@ -386,12 +408,15 @@ void ZenModeController::UpdateRevealForPoint(const gfx::Point& point,
 
   const bool in_top_trigger = IsPointInTopTrigger(point, trigger_thickness);
   const bool in_top_chrome = IsPointInTopChromeBounds(point);
-  const bool reveal_top = in_top_trigger || in_top_chrome;
-
-  // Top bar takes precedence: don't reveal side chrome when the cursor
-  // is in the top trigger zone or over the revealed top chrome.
   const bool in_side_trigger = IsPointInSideTrigger(point, trigger_thickness);
   const bool in_side_chrome = IsPointInSideChromeBounds(point);
+
+  // Top bar takes precedence: don't reveal side chrome when the cursor
+  // is in the top trigger zone or over the revealed top chrome. A sidebar with
+  // the toolbar reaches the top of the window, so there it's the other way.
+  const bool reveal_top =
+      (in_top_trigger || in_top_chrome) &&
+      !(view_->IsToolbarInSidebar() && (in_side_trigger || in_side_chrome));
   const bool moving_out_through_side_gap =
       previous_cursor && IsLeavingSideGap(*previous_cursor, point);
   const bool reveal_side = !reveal_top && !moving_out_through_side_gap &&
@@ -487,26 +512,28 @@ void ZenModeController::UpdateReveal(bool reveal_top, bool reveal_side) {
     }
   }
 
-  // Keep the top chrome visible while the omnibox is focused.
+  bool& reveal_toolbar = view_->IsToolbarInSidebar() ? reveal_side : reveal_top;
+
+  // Keep the toolbar visible while the omnibox is focused.
   const bool omnibox_focused =
       view_->toolbar() && view_->toolbar()->location_bar_view() &&
       view_->toolbar()->location_bar_view()->HasFocus();
   if (omnibox_focused) {
-    reveal_top = true;
+    reveal_toolbar = true;
   }
 
-  // Keep the top chrome visible while a bubble/popup anchored inside the top
-  // container or a side panel is open.
-  if (!reveal_top && HasOpenBubbleFromTopContainer()) {
-    reveal_top = true;
+  // Keep the toolbar visible while a bubble/popup anchored inside its container
+  // or a side panel is open.
+  if (!reveal_toolbar && HasOpenBubbleFromToolbarContainer()) {
+    reveal_toolbar = true;
   }
 
   // Menus are not BubbleDialogDelegate widgets, so handle the app menu
   // explicitly.
-  if (!reveal_top) {
+  if (!reveal_toolbar) {
     const auto* app_menu_control = app_menu_control_observation_.GetSource();
     if (app_menu_control && app_menu_control->IsMenuShowing()) {
-      reveal_top = true;
+      reveal_toolbar = true;
     }
   }
 
@@ -535,7 +562,8 @@ void ZenModeController::RevealTopChromeImmediately() {
     return;
   }
 
-  top_chrome_animation_.Reset(1);
+  (view_->IsToolbarInSidebar() ? side_chrome_animation_ : top_chrome_animation_)
+      .Reset(1);
   UpdateTopChromeLayout();
   view_->DeprecatedLayoutImmediately();
 }
@@ -550,8 +578,12 @@ void ZenModeController::UpdateTopChromeLayout() {
   }
 
   view_->InvalidateLayout();
+  UpdateCaptionButtonsOpacity();
+}
+
+void ZenModeController::UpdateCaptionButtonsOpacity() {
   if (auto* frame_view = view_->GetFrameView()) {
-    frame_view->SetCaptionButtonsOpacity(GetTopChromeRevealRatio());
+    frame_view->SetCaptionButtonsOpacity(GetCaptionButtonsRevealRatio());
   }
 }
 
@@ -561,7 +593,8 @@ bool ZenModeController::IsEnabled() const {
 #if BUILDFLAG(IS_MAC)
   allow_fullscreen = !fullscreen_utils::IsInContentFullscreen(view_->browser());
 #endif
-  return controller && controller->IsZenModeEnabled() &&
+  return controller &&
+         (controller->IsZenModeEnabled() || view_->IsToolbarInSidebar()) &&
          view_->GetIsNormalType() && view_->GetSupportsTabStrip() &&
          view_->GetWidget() && (!view_->IsFullscreen() || allow_fullscreen);
 }
@@ -574,7 +607,9 @@ void ZenModeController::UpdateCollapseButtonVisibility() {
 
 bool ZenModeController::IsPointInTopTrigger(const gfx::Point& point,
                                             int thickness) const {
-  return point.y() >= 0 && point.y() < thickness;
+  return point.y() >= 0 && point.y() < thickness &&
+         (!view_->IsToolbarInSidebar() ||
+          view_->GetHeightOfCaptionButtonsOppositeSidebar());
 }
 
 bool ZenModeController::IsPointInSideTrigger(const gfx::Point& point,
@@ -645,18 +680,23 @@ bool IsSidePanelOpen(const SidePanel* side_panel) {
 
 }  // namespace
 
-bool ZenModeController::HasOpenBubbleFromTopContainer() const {
-  if (IsSidePanelOpen(view_->side_panel())) {
+bool ZenModeController::HasOpenBubbleFromToolbarContainer() const {
+  const bool in_sidebar = view_->IsToolbarInSidebar();
+  if (!in_sidebar && IsSidePanelOpen(view_->side_panel())) {
     return true;
   }
 
-  if (!view_->top_container() || !view_->GetWidget()) {
+  const views::View* const container =
+      in_sidebar
+          ? static_cast<views::View*>(view_->vertical_tab_strip_region_view_)
+          : view_->top_container();
+  if (!container || !view_->GetWidget()) {
     return false;
   }
 
   for (views::Widget* widget :
        views::Widget::GetAllOwnedWidgets(view_->GetWidget()->GetNativeView())) {
-    if (IsOpenBubbleAnchoredInViewSubtree(widget, view_->top_container())) {
+    if (IsOpenBubbleAnchoredInViewSubtree(widget, container)) {
       return true;
     }
   }
@@ -666,7 +706,8 @@ bool ZenModeController::HasOpenBubbleFromTopContainer() const {
 
 void ZenModeController::AppMenuShown() {
   if (enabled_) {
-    UpdateReveal(/*reveal_top=*/true, /*reveal_side=*/false);
+    const bool in_sidebar = view_->IsToolbarInSidebar();
+    UpdateReveal(/*reveal_top=*/!in_sidebar, /*reveal_side=*/in_sidebar);
   }
 }
 
@@ -678,6 +719,12 @@ void ZenModeController::AppMenuClosed() {
 
 bool ZenModeController::IsPointInTopChromeBounds(
     const gfx::Point& point) const {
+  if (view_->IsToolbarInSidebar()) {
+    return top_chrome_animation_.IsShowing() && point.y() >= 0 &&
+           point.y() < view_->GetHeightOfCaptionButtonsOppositeSidebar() +
+                           kChromeHoverLeeway;
+  }
+
   if (!view_->top_container() || !view_->top_container()->parent()) {
     return false;
   }
@@ -745,6 +792,7 @@ void ZenModeController::AnimationProgressed(const gfx::Animation* animation) {
   if (animation == &top_chrome_animation_) {
     UpdateTopChromeLayout();
   } else {
+    UpdateCaptionButtonsOpacity();
     view_->InvalidateLayout();
   }
 }
@@ -774,8 +822,6 @@ void ZenModeController::OnThemeChanged() {
   // Theme changes may recreate caption buttons, resetting their opacity.
   // Reapply zen mode state so buttons stay hidden during zen mode.
   if (enabled_) {
-    if (auto* frame_view = view_->GetFrameView()) {
-      frame_view->SetCaptionButtonsOpacity(GetTopChromeRevealRatio());
-    }
+    UpdateCaptionButtonsOpacity();
   }
 }

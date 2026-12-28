@@ -52,6 +52,7 @@ export class SettingsAppearanceLayoutPageElement extends
   static override get properties() {
     return {
       browserLayoutPref_: {type: Object},
+      toolbarInSidebarPref_: {type: Object},
       browserLayoutOptions_: {type: Array},
       tabStripUnificationEnabled_: {type: Boolean},
       zenModePref_: {type: Object},
@@ -60,6 +61,8 @@ export class SettingsAppearanceLayoutPageElement extends
   }
 
   protected accessor browserLayoutPref_: PrefObject<number>|undefined =
+      undefined;
+  protected accessor toolbarInSidebarPref_: PrefObject<boolean>|undefined =
       undefined;
   protected accessor zenModePref_: PrefObject<boolean>|undefined = undefined;
   protected accessor zenModeSidebarPinnedPref_: PrefObject<boolean>|undefined =
@@ -96,6 +99,7 @@ export class SettingsAppearanceLayoutPageElement extends
 
     this.mirrorPrefs({
       'helium.browser.layout': 'browserLayoutPref_',
+      'helium.browser.toolbar_in_sidebar': 'toolbarInSidebarPref_',
       'helium.browser.zen_mode': 'zenModePref_',
       'helium.browser.zen_mode_sidebar_pinned': 'zenModeSidebarPinnedPref_',
     });
@@ -105,8 +109,12 @@ export class SettingsAppearanceLayoutPageElement extends
     return this.browserLayoutPref_?.value === BrowserLayout.VERTICAL;
   }
 
+  protected isToolbarInSidebar_(): boolean {
+    return this.showVerticalSettings_() && !!this.toolbarInSidebarPref_?.value;
+  }
+
   protected showVerticalTabsExpandOnHoverSetting_(): boolean {
-    return this.showVerticalSettings_();
+    return this.showVerticalSettings_() && !this.isToolbarInSidebar_();
   }
 
   // The unpinned zen mode sidebar is always expanded while it floats.
@@ -116,7 +124,8 @@ export class SettingsAppearanceLayoutPageElement extends
   }
 
   protected showCenteredLocationBarSetting_(): boolean {
-    return this.browserLayoutPref_?.value !== BrowserLayout.COMPACT;
+    return this.browserLayoutPref_?.value !== BrowserLayout.COMPACT &&
+        !this.isToolbarInSidebar_();
   }
 }
 

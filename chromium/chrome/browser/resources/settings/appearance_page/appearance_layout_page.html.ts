@@ -39,6 +39,11 @@ export function getHtml(this: SettingsAppearanceLayoutPageElement) {
       pref-key="helium.browser.vertical_right_aligned"
       label="$i18n{tabStripRightAlign}">
   </settings-toggle-button>
+  <settings-toggle-button class="hr"
+      ?hidden="${!this.showVerticalSettings_()}"
+      pref-key="helium.browser.toolbar_in_sidebar"
+      label="$i18n{toolbarInSidebar}">
+  </settings-toggle-button>
   <settings-toggle-button class="hr" disabled
       ?hidden="${!this.showVerticalTabsExpandOnHoverSetting_() ||
                  !this.isExpandOnHoverForcedByZenMode_()}"
@@ -70,7 +75,7 @@ export function getHtml(this: SettingsAppearanceLayoutPageElement) {
       sub-label="$i18n{browserZenModeDescription}">
   </settings-toggle-button>
   <div class="list-frame indented-toggles"
-      ?hidden="${!this.zenModePref_?.value}">
+      ?hidden="${!this.zenModePref_?.value || this.isToolbarInSidebar_()}">
     <settings-toggle-button class="hr"
         pref-key="helium.browser.zen_mode_sidebar_pinned"
         ?hidden="${!this.showVerticalSettings_()}"
