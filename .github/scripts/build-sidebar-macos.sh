@@ -4,6 +4,8 @@ set -euo pipefail
 
 arch=$1
 source devutils/shared.sh
+sccache --start-server
+trap 'sccache --show-stats' EXIT
 mkdir -p output
 if [[ -f checkpoint/src.tar.zst ]]; then
   mkdir -p build
@@ -13,6 +15,7 @@ else
   prepare_sources
   rm -rf build/download_cache
   write_gn_args "$arch" ci
+  echo 'cc_wrapper="sccache"' >> "$_out_dir/args.gn"
   sed -i '' 's/^symbol_level=.*/symbol_level=0/' "$_out_dir/args.gn"
   (gn_gen)
 fi

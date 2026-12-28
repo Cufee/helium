@@ -1,7 +1,20 @@
 name: Build Helium Sidebar
 
 on:
+  push:
+    branches: [zen-sidebar]
+  workflow_dispatch:
+    inputs:
+      os:
+        description: Warm the compiler cache without publishing
+        type: choice
+        options: [linux, macos]
+        required: true
   workflow_call:
+    secrets:
+      R2_ACCESS_KEY_ID: { required: true }
+      R2_SECRET_ACCESS_KEY: { required: true }
+      R2_ENDPOINT: { required: true }
     inputs:
       os: { required: true, type: string }
       arch: { required: true, type: string }
@@ -13,61 +26,107 @@ on:
 permissions:
   contents: read
 
+env:
+  OS: ${{ inputs.os || 'linux' }}
+  ARCH: ${{ inputs.arch || (inputs.os == 'macos' && 'arm64' || 'x86_64') }}
+
 jobs:
-  start:
-    runs-on: &runner ${{ inputs.os == 'macos' && 'macos-latest' || 'ubuntu-latest' }}
+  warm_base:
+    if: >-
+      github.repository == 'Cufee/helium' && github.ref == 'refs/heads/zen-sidebar' &&
+      github.event_name == 'push' && contains(github.event.head_commit.message, '[warm-linux]')
+    runs-on: &runner ${{ inputs.os == 'macos' && 'macos-latest' || 'ubicloud-standard-30' }}
     outputs: &result
       complete: ${{ steps.build.outputs.complete }}
     steps: &phase
+      - name: Resolve the packaging pin for a cache build
+        if: ${{ !inputs.platform }}
+        id: pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/contents/.github/helium.lock.json?ref=$GITHUB_SHA" \
+            -H 'Accept: application/vnd.github.raw+json' | jq -er --arg os "$OS" \
+            '.["helium-" + $os].commit | select(test("^[0-9a-f]{40}$")) | "platform=" + .' >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v6
         with:
-          repository: imputnet/helium-${{ inputs.os }}
-          ref: ${{ inputs.platform }}
+          repository: imputnet/helium-${{ env.OS }}
+          ref: ${{ inputs.platform || steps.pin.outputs.platform }}
           persist-credentials: false
       - uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.source }}
+          ref: ${{ inputs.source || github.sha }}
           path: helium-chromium
           persist-credentials: false
       - name: Verify the packaging uses the pinned Helium commit
         run: |
           base=$(git ls-tree HEAD helium-chromium | awk '{print $3}')
           test "$base" = "$(jq -er '.helium.commit' helium-chromium/.github/helium.lock.json)"
-      - if: inputs.os == 'macos'
+          cp "helium-chromium/.github/scripts/build-sidebar-$OS.sh" build-sidebar.sh
+          if [[ $GITHUB_JOB == warm_base ]]; then
+            git -C helium-chromium fetch --depth=1 --no-tags https://github.com/imputnet/helium.git "$base"
+            git -C helium-chromium checkout --detach "$base"
+          fi
+      - if: env.OS == 'macos'
         uses: ./.github/actions/prepare-environment
-      - if: inputs.os == 'linux'
+      - if: env.OS == 'macos'
+        run: brew install sccache
+      - if: env.OS == 'linux'
         name: Prepare Helium’s Linux toolchain
         run: |
           date +%s > epoch_job_start.txt
-          bash .github/scripts/cleanup.sh
+          lscpu | grep -E 'Model name|^CPU\(s\):'
           docker build -t helium-builder -f docker/build.Dockerfile --build-arg UID="$(id -u)" --build-arg GID="$(id -g)" docker
-      - if: github.job != 'start'
+      - if: startsWith(github.job, 'resume')
         uses: actions/download-artifact@v8
         with:
-          name: ${{ inputs.os }}-${{ inputs.arch }}
+          name: ${{ env.OS }}-${{ env.ARCH }}
           path: checkpoint
       - id: build
         name: Compile and package Helium
         env:
-          OS: ${{ inputs.os }}
-          ARCH: ${{ inputs.arch }}
           DEPOT_TOOLS_UPDATE: '0'
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          SCCACHE_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          SCCACHE_BUCKET: helium-build-cache
+          SCCACHE_REGION: auto
+          SCCACHE_S3_KEY_PREFIX: ${{ env.OS == 'macos' && 'macos-arm64' || 'linux-x64' }}
+          SCCACHE_IDLE_TIMEOUT: '0'
+          FAIL_LIMIT: ${{ (inputs.tag || github.job == 'warm_base') && '1' || '0' }}
         run: |
+          : "${AWS_ACCESS_KEY_ID:?Missing R2 access key}" "${AWS_SECRET_ACCESS_KEY:?Missing R2 secret key}"
+          [[ $SCCACHE_ENDPOINT =~ ^https://[a-f0-9]{32}(\.(eu|us|fedramp))?\.r2\.cloudflarestorage\.com/?$ ]] || { echo 'Invalid R2 S3 endpoint'; exit 1; }
+          export SCCACHE_ENDPOINT="${SCCACHE_ENDPOINT%/}"
           if [[ $OS == macos ]]; then
-            bash helium-chromium/.github/scripts/build-sidebar-macos.sh "$ARCH"
+            bash build-sidebar.sh "$ARCH"
           else
             docker run --rm -v "$PWD:/repo" -v "$GITHUB_OUTPUT:/github-output" \
               -e GITHUB_OUTPUT=/github-output -e ARCH -e DEPOT_TOOLS_UPDATE \
-              helium-builder bash helium-chromium/.github/scripts/build-sidebar-linux.sh
+              -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e SCCACHE_ENDPOINT -e SCCACHE_BUCKET \
+              -e SCCACHE_REGION -e SCCACHE_S3_KEY_PREFIX -e SCCACHE_IDLE_TIMEOUT \
+              helium-builder bash build-sidebar.sh -k "$FAIL_LIMIT"
           fi
+      - if: github.job == 'warm_base'
+        run: test "${{ steps.build.outputs.complete }}" = true
       - uses: actions/upload-artifact@v7
+        if: github.job != 'warm_base'
         with:
-          name: ${{ inputs.os }}-${{ inputs.arch }}
+          name: ${{ env.OS }}-${{ env.ARCH }}
           path: output/
           if-no-files-found: error
           compression-level: 0
           overwrite: true
           retention-days: 1
+
+  start:
+    needs: warm_base
+    if: >-
+      !cancelled() && github.repository == 'Cufee/helium' &&
+      (inputs.tag || github.event_name == 'workflow_dispatch' || needs.warm_base.result == 'success')
+    runs-on: *runner
+    outputs: *result
+    steps: *phase
 
   # Chromium can outlast the six-hour limit of a hosted runner.
   resume1:
@@ -100,7 +159,7 @@ jobs:
 
   publish:
     needs: [start, resume1, resume2, resume3, resume4]
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ inputs.tag && !cancelled() && !failure() }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -108,7 +167,7 @@ jobs:
       - run: test "${{ contains(needs.*.outputs.complete, 'true') }}" = true
       - uses: actions/download-artifact@v8
         with:
-          name: ${{ inputs.os }}-${{ inputs.arch }}
+          name: ${{ env.OS }}-${{ env.ARCH }}
           path: assets
       # Never replace a published archive: Nix pins its hash.
       - name: Add the archive to the release

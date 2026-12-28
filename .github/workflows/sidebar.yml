@@ -74,8 +74,7 @@ jobs:
           fi
           builds=$(jq -c --arg assets "$assets" '[
             (.["helium-linux"] | {os: "linux", arch: "x86_64", platform: .commit, file: "helium-\(.tag)-x86_64_linux.tar.xz"}),
-            (.["helium-macos"] | ("arm64", "x86_64") as $arch
-              | {os: "macos", arch: $arch, platform: .commit, file: "helium_\(.tag)_\($arch)-macos.zip"})
+            (.["helium-macos"] | {os: "macos", arch: "arm64", platform: .commit, file: "helium_\(.tag)_arm64-macos.zip"})
             | select(.file | IN($assets | split("\n")[]) | not)
           ]' "$lock")
           {
@@ -95,6 +94,10 @@ jobs:
     permissions:
       contents: write
     uses: ./.github/workflows/sidebar-build.yml
+    secrets:
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
     with:
       os: ${{ matrix.os }}
       arch: ${{ matrix.arch }}

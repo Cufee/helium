@@ -4,6 +4,8 @@ set -euo pipefail
 
 source scripts/shared.sh
 setup_environment
+sccache --start-server
+trap 'sccache --show-stats' EXIT
 mkdir -p output
 if [[ -f checkpoint/src.tar.zst ]]; then
   zstd -dc checkpoint/src.tar.zst | tar -xf - -C build
@@ -29,7 +31,7 @@ status=0
   cd "$_src_dir"
   export SISO_PATH="$_src_dir/third_party/siso/cipd/siso"
   timeout -k 5m -s INT "${remaining}s" third_party/depot_tools/autoninja.py \
-    -C out/Default chrome chromedriver -j 4
+    -C out/Default chrome chromedriver -j "$(nproc)" "$@"
 ) || status=$?
 if [[ $status == 124 ]]; then
   tar -cf - -C build src | zstd -3 -T0 -o output/src.tar.zst
