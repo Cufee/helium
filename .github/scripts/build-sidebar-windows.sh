@@ -3,7 +3,18 @@
 set -euo pipefail
 
 output=$PWD/output
-cd /c/helium-windows # The action copies the checkout here to keep paths short.
+mkdir /c/hw
+# The build needs more space than GitHub's C: has. Chromium's scripts fail when the source is on
+# another drive than Visual Studio, so keep a disk image on D: and mount it on C:.
+[[ ! -d /d ]] || diskpart <<'DISK'
+create vdisk file=D:\hw.vhdx maximum=200000 type=expandable
+attach vdisk
+create partition primary
+format fs=ntfs quick
+assign mount=C:\hw
+DISK
+cp -r . /c/hw
+cd /c/hw
 sccache --start-server
 trap 'sccache --show-stats --stats-format=json' EXIT
 python -m pip install requests Pillow
