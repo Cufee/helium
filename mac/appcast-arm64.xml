@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>Helium Sidebar</title>
+    <item>
+      <title>0.23.4.4374</title>
+      <sparkle:version>0.23.4.4374</sparkle:version>
+      <sparkle:shortVersionString>0.23.4.4374</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/Cufee/helium/releases/download/0.23.4.4374/helium_0.23.4.4374_arm64-macos.zip" length="155217797" type="application/octet-stream" sparkle:edSignature="uyh4qTPqyZ+XeYqxBNgyaZSdqwQohr5DvBuJkTgu3JEJ/a3/lClQiYLreC6NN0AObpB4NCPmj+ltjAj9A8MHCw=="/>
+    </item>
+  </channel>
+</rss>
