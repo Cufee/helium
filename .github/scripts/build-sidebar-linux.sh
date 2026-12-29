@@ -43,4 +43,3 @@ ln -s helium "$dest/chrome"
 find "$dest" -type f -exec file {} + | awk -F: '/ELF/ {print $1}' | xargs strip --strip-unneeded
 "$dest/helium-wrapper" --version | grep -F "$version"
 tar -C build -cf - "$name" | xz -T2 -6 > "output/$name.tar.xz"
-echo 'complete=true' >> "$GITHUB_OUTPUT"
