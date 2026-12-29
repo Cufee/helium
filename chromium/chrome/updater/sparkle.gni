@@ -7,7 +7,7 @@ declare_args() {
   enable_sparkle = false
 
   # EdDSA public key that updates are signed with.
-  sparkle_ed_key = ""
+  sparkle_ed_key = "fkGcaLlofqYfBuHtpFTj5OgrPkKoq5iPbUYXSswAems="
 
   # Seconds between update checks (at least 3600).
   sparkle_check_interval = 3600

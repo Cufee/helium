@@ -6,8 +6,11 @@
 
 #include <optional>
 
+#include "base/base_paths.h"
 #include "base/command_line.h"
+#include "base/files/file_path.h"
 #include "base/functional/bind.h"
+#include "base/path_service.h"
 #include "base/strings/stringprintf.h"
 #include "components/helium_services/pref_names.h"
 #include "components/helium_services/schema.h"
@@ -16,6 +19,12 @@
 #include "url/gurl.h"
 #include "url/url_constants.h"
 
+#if BUILDFLAG(IS_POSIX)
+#include <limits.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#endif
+
 namespace helium {
 #if defined(ARCH_CPU_ARM64)
 #define CPU_ARCH_STR "arm64"
@@ -23,22 +32,45 @@ namespace helium {
 #define CPU_ARCH_STR "x86_64"
 #endif
 
-#if defined(CPU_ARCH_STR) && (BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN))
+#if defined(CPU_ARCH_STR) && \
+    (BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX))
 #define UPDATES_SUPPORTED
 #endif
 
 #if defined(UPDATES_SUPPORTED)
-constexpr std::string_view kUpdateBaseUrl = "https://updates.helium.computer/";
+constexpr std::string_view kUpdateBaseUrl =
+    "https://raw.githubusercontent.com/Cufee/helium/updates/";
 constexpr const char kUpdatePath[] =
 #if BUILDFLAG(IS_MAC)
     "mac/appcast-" CPU_ARCH_STR ".xml";
 #elif BUILDFLAG(IS_WIN)
     "win/appcast.xml";
+#elif BUILDFLAG(IS_LINUX)
+    "linux/appimage-" CPU_ARCH_STR ".json";
 #endif
 
 // Duplicated from helium_flag_choices.h to avoid importing it.
 constexpr const char kUpdateServerUrlCommandLine[] = "custom-update-server-url";
 #endif
+
+// Nix has to replace its files itself. nix-darwin and Home Manager copy apps
+// out of the store, but the copies keep the store's modification time.
+bool IsInstalledByNix() {
+#if BUILDFLAG(IS_POSIX)
+  static const bool installed = [] {
+    base::FilePath exe;
+    char path[PATH_MAX];
+    struct stat info;
+    return base::PathService::Get(base::FILE_EXE, &exe) &&
+           realpath(exe.value().c_str(), path) && stat(path, &info) == 0 &&
+           (std::string_view(path).starts_with("/nix/store/") ||
+            info.st_mtime == 1);
+  }();
+  return installed;
+#else
+  return false;
+#endif
+}
 
 std::optional<GURL> GetValidUserOverridenURL(std::string_view user_url_) {
     if (user_url_.empty()) {
@@ -99,7 +131,8 @@ bool ShouldFetchBangs(const PrefService& prefs) {
 
 bool ShouldAccessUpdateService(const PrefService& prefs) {
   return ShouldAccessServices(prefs) &&
-         prefs.GetBoolean(prefs::kHeliumUpdateFetchingEnabled);
+         prefs.GetBoolean(prefs::kHeliumUpdateFetchingEnabled) &&
+         !IsInstalledByNix();
 }
 
 bool ShouldAccessComponentUpdateService(const PrefService& prefs) {

@@ -2,12 +2,15 @@
 # You can use, redistribute, and/or modify this source code under
 # the terms of the GPL-3.0 license that can be found in the LICENSE file.
 
+import("//chrome/updater/sparkle.gni")
+
 declare_args() {
   enable_winsparkle = false
-  winsparkle_ed_key = ""
+  winsparkle_ed_key = sparkle_ed_key
   winsparkle_automatic_checks = true
   winsparkle_check_interval = 3600
 
-  # Must match the Subject Organization (O= field) of the signing cert.
+  # Must match the Subject Organization (O= field) of the signing cert. Empty for
+  # installers that only have an EdDSA signature.
   winsparkle_authenticode_org = ""
 }
