@@ -138,10 +138,17 @@ class WorkspaceController : public TabStripModelObserver {
       const TabStripModelChange& change,
       const TabStripSelectionChange& selection) override;
   void OnTabPinnedStateChanged(tabs::TabInterface* tab, int index) override;
+  void TabGroupedStateChanged(TabStripModel* model,
+                              std::optional<tab_groups::TabGroupId> old_group,
+                              std::optional<tab_groups::TabGroupId> new_group,
+                              tabs::TabInterface* tab,
+                              int index) override;
 
  private:
   size_t GetIndexOf(const tabs::TabInterface* tab) const;
   void ShowWorkspaceOf(const tabs::TabInterface* tab);
+  // Puts unpinned tabs that aren't in a workspace into the active one.
+  void UpdateWorkspaceOf(tabs::TabInterface* tab);
   void OnPrefChanged();
   void Save(const std::vector<Workspace>& workspaces);
 
@@ -155,6 +162,10 @@ class WorkspaceController : public TabStripModelObserver {
 
 // Returns whether the tab is hidden because its window shows another workspace.
 bool IsInHiddenWorkspace(const tabs::TabInterface* tab);
+
+// Returns the first index, from index on in steps of offset, that isn't of a
+// tab in a hidden workspace. It may be out of bounds.
+int SkipHiddenTabs(const TabStripModel& model, int index, int offset);
 
 }  // namespace helium
 

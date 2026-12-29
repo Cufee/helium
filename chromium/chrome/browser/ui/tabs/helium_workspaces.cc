@@ -197,7 +197,9 @@ void WorkspaceTabController::OnGroupChanged(
   const gfx::Range tabs = model->group_model()->GetTabGroup(*group)->ListTabs();
   for (size_t i = tabs.start(); i < tabs.end(); ++i) {
     tabs::TabInterface* const other = model->GetTabAtIndex(i);
-    if (other != tab) {
+    const bool joined_with_tab =
+        tab->IsSplit() && other->GetSplit() == tab->GetSplit();
+    if (other != tab && !joined_with_tab) {
       SetWorkspaceId(From(other)->workspace_id());
       return;
     }
@@ -370,10 +372,7 @@ void WorkspaceController::OnTabStripModelChanged(
     const TabStripSelectionChange& selection) {
   if (change.type() == TabStripModelChange::kInserted) {
     for (const auto& inserted : change.GetInsert()->contents) {
-      auto* const controller = WorkspaceTabController::From(inserted.tab);
-      if (!inserted.tab->IsPinned() && controller->workspace_id().empty()) {
-        controller->SetWorkspaceId(workspaces_[active_index()].id);
-      }
+      UpdateWorkspaceOf(inserted.tab);
     }
   }
 
@@ -384,14 +383,32 @@ void WorkspaceController::OnTabStripModelChanged(
 
 void WorkspaceController::OnTabPinnedStateChanged(tabs::TabInterface* tab,
                                                   int index) {
-  WorkspaceTabController::From(tab)->SetWorkspaceId(
-      tab->IsPinned() ? std::string() : workspaces_[active_index()].id);
+  UpdateWorkspaceOf(tab);
+}
+
+void WorkspaceController::TabGroupedStateChanged(
+    TabStripModel* model,
+    std::optional<tab_groups::TabGroupId> old_group,
+    std::optional<tab_groups::TabGroupId> new_group,
+    tabs::TabInterface* tab,
+    int index) {
+  // The active tab may have joined a group of another workspace.
+  ShowWorkspaceOf(model->GetActiveTab());
 }
 
 void WorkspaceController::ShowWorkspaceOf(const tabs::TabInterface* tab) {
   if (tab && GetIndexOf(tab) != active_index()) {
     active_id_ = workspaces_[GetIndexOf(tab)].id;
     on_changed_callbacks_.Notify();
+  }
+}
+
+void WorkspaceController::UpdateWorkspaceOf(tabs::TabInterface* tab) {
+  auto* const controller = WorkspaceTabController::From(tab);
+  if (tab->IsPinned()) {
+    controller->SetWorkspaceId(std::string());
+  } else if (controller->workspace_id().empty()) {
+    controller->SetWorkspaceId(workspaces_[active_index()].id);
   }
 }
 
@@ -439,6 +456,14 @@ bool IsInHiddenWorkspace(const tabs::TabInterface* tab) {
   const WorkspaceController* const controller =
       WorkspaceController::From(tab->GetBrowserWindowInterface());
   return controller && !controller->IsInActiveWorkspace(tab);
+}
+
+int SkipHiddenTabs(const TabStripModel& model, int index, int offset) {
+  while (model.ContainsIndex(index) &&
+         IsInHiddenWorkspace(model.GetTabAtIndex(index))) {
+    index += offset;
+  }
+  return index;
 }
 
 }  // namespace helium
