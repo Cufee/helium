@@ -329,7 +329,15 @@
    ]
 --- a/chrome/browser/ui/views/frame/browser_frame_view_mac.mm
 +++ b/chrome/browser/ui/views/frame/browser_frame_view_mac.mm
-@@ -440,6 +440,10 @@ FullscreenToolbarStyle GetUserPreferredT
+@@ -38,6 +38,7 @@
+ #include "chrome/browser/ui/views/frame/browser_widget.h"
+ #include "chrome/browser/ui/views/frame/caption_button_placeholder_container.h"
+ #include "chrome/browser/ui/views/frame/tab_strip_region_view.h"
++#include "chrome/browser/ui/views/frame/top_container_view.h"
+ #import "chrome/browser/ui/views/helium/fullscreen_window_controls_mac.h"
+ #include "chrome/browser/ui/views/helium/native_frame_materials.h"
+ #include "chrome/browser/ui/views/tabs/tab_strip.h"
+@@ -440,6 +441,10 @@ void BrowserFrameViewMac::UpdateHeliumFu
                                    ? static_cast<views::View*>(
                                          browser_view->tab_strip_view())
                                    : browser_view->toolbar();
@@ -340,7 +348,7 @@
    if (!controls_row) {
      helium_fullscreen_controls_host_->SetVisible(false);
      return;
-@@ -452,7 +456,7 @@ FullscreenToolbarStyle GetUserPreferredT
+@@ -452,7 +457,7 @@ void BrowserFrameViewMac::UpdateHeliumFu
    bounds.Offset(0, row_bounds.y());
    helium_fullscreen_controls_host_->SetBoundsRect(bounds);
    helium_fullscreen_controls_.alphaValue =
