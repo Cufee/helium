@@ -1,0 +1,196 @@
+--- a/chrome/browser/ui/views/tabs/common/tab_group_header_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_group_header_view.cc
+@@ -67,6 +67,8 @@ constexpr int kFocusRingInset = 2;
+ constexpr int kAttentionIndicatorWidth = 8;
+ // The amount of padding between the label and any sync icon.
+ constexpr int kSyncIconLabelPadding = 2;
++// Aligns the titles of folders with those of tabs.
++constexpr int kFolderIconLabelPadding = 10;
+ 
+ #if BUILDFLAG(IS_MAC)
+ // Returns true if `text` renders with Apple Color Emoji on macOS.
+@@ -275,8 +277,18 @@ TabGroupHeaderView::TabGroupHeaderView(
+     collapse_icon_->SetVisible(!delegate_->ShouldUseFocusedHeaderStyle());
+   }
+ 
+-  sync_icon_->SetProperty(views::kMarginsKey,
+-                          gfx::Insets::TLBR(0, 0, 0, kSyncIconLabelPadding));
++  sync_icon_->SetProperty(
++      views::kMarginsKey,
++      gfx::Insets::TLBR(0, 0, 0,
++                        orientation == TabStripOrientation::kVertical
++                            ? kFolderIconLabelPadding
++                            : kSyncIconLabelPadding));
++  if (orientation == TabStripOrientation::kVertical) {
++    sync_icon_->SetProperty(
++        views::kFlexBehaviorKey,
++        views::FlexSpecification(views::MinimumFlexSizeRule::kPreferred,
++                                 views::MaximumFlexSizeRule::kPreferred));
++  }
+   attention_indicator_->SetProperty(
+       views::kMarginsKey, gfx::Insets::TLBR(0, kSyncIconLabelPadding, 0, 0));
+ 
+@@ -758,6 +770,12 @@ SkColor TabGroupHeaderView::GetForegroun
+         frame_active ? kColorTabGroupEphemeralHeaderForegroundFrameActive
+                      : kColorTabGroupEphemeralHeaderForegroundFrameInactive);
+   }
++  if (IsFolder()) {
++    const bool frame_active = GetWidget() && GetWidget()->ShouldPaintAsActive();
++    return GetColorProvider()->GetColor(
++        frame_active ? kColorTabForegroundInactiveFrameActive
++                     : kColorTabForegroundInactiveFrameInactive);
++  }
+   return color_utils::GetColorWithMaxContrast(GetBackgroundColor());
+ }
+ 
+@@ -785,12 +803,17 @@ void TabGroupHeaderView::UpdateColors()
+ 
+   // Update save tab group related items, the sync icon and attention
+   // indicator.
+-  sync_icon_->SetVisible(is_shared_);
++  sync_icon_->SetVisible(is_shared_ || IsFolder());
+   if (is_shared_) {
+     sync_icon_->SetImage(ui::ImageModel::FromVectorIcon(
+         features::IsRoundedIconsEnabled() ? kGroupCustomIcon
+                                           : kPeopleGroupOldIcon,
+         content_color, kIconSize));
++  } else if (IsFolder()) {
++    sync_icon_->SetImage(ui::ImageModel::FromVectorIcon(
++        tab_group_visual_data_.is_collapsed() ? vector_icons::kFolderFilledIcon
++                                              : vector_icons::kFolderOpenIcon,
++        GetBackgroundColor(), kIconSize));
+   }
+   if (tab_group_visual_data_.is_collapsed() && needs_attention_) {
+     attention_indicator_->SetVisible(true);
+@@ -811,7 +834,8 @@ void TabGroupHeaderView::UpdateColors()
+ 
+   // Update collapse icon.
+   if (collapse_icon_) {
+-    collapse_icon_->SetVisible(!delegate_->ShouldUseFocusedHeaderStyle());
++    collapse_icon_->SetVisible(!delegate_->ShouldUseFocusedHeaderStyle() &&
++                               !IsFolder());
+     collapse_icon_->SetImage(ui::ImageModel::FromVectorIcon(
+         tab_group_visual_data_.is_collapsed()
+             ? features::IsRoundedIconsEnabled()
+@@ -827,7 +851,7 @@ void TabGroupHeaderView::UpdateColors()
+ }
+ 
+ void TabGroupHeaderView::UpdateBackground() {
+-  if (!GetColorProvider()) {
++  if (!GetColorProvider() || IsFolder()) {
+     return;
+   }
+   SetBackground(views::CreateRoundedRectBackground(
+@@ -867,6 +891,17 @@ void TabGroupHeaderView::UpdateEditorBub
+       is_focused ||
+       (delegate_->CanShowEditorBubbleButton() &&
+        (editor_bubble_tracker_.is_open() || is_hovered_or_focused)));
++
++  if (IsFolder()) {
++    const bool frame_active = GetWidget() && GetWidget()->ShouldPaintAsActive();
++    SetBackground(
++        editor_bubble_tracker_.is_open() || is_hovered_or_focused
++            ? views::CreateRoundedRectBackground(
++                  frame_active ? kColorTabBackgroundInactiveHoverFrameActive
++                               : kColorTabBackgroundInactiveHoverFrameInactive,
++                  GetLayoutConstant(LayoutConstant::kVerticalTabCornerRadius))
++            : nullptr);
++  }
+ }
+ 
+ void TabGroupHeaderView::OnBubbleOpened() {
+@@ -971,5 +1006,10 @@ bool TabGroupHeaderView::IsEphemeralGrou
+   return delegate_->IsValid() && delegate_->GetTabGroup().is_ephemeral();
+ }
+ 
++bool TabGroupHeaderView::IsFolder() const {
++  return orientation_ == TabStripOrientation::kVertical &&
++         !IsEphemeralGroup() && !delegate_->ShouldUseFocusedHeaderStyle();
++}
++
+ BEGIN_METADATA(TabGroupHeaderView)
+ END_METADATA
+--- a/chrome/browser/ui/views/tabs/common/tab_group_header_view.h
++++ b/chrome/browser/ui/views/tabs/common/tab_group_header_view.h
+@@ -162,6 +162,8 @@ class TabGroupHeaderView : public views:
+   gfx::Insets GetHeaderInsets() const;
+   // Whether the delegate's group is an ephemeral (non-group focus) group.
+   bool IsEphemeralGroup() const;
++  // Whether the header looks like a folder in a list of vertical tabs.
++  bool IsFolder() const;
+   void UpdateBackground();
+ 
+   SkColor GetBackgroundColor() const;
+--- a/chrome/browser/ui/views/tabs/common/tab_group_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_group_view.cc
+@@ -738,7 +738,11 @@ float TabGroupView::GetFocusProgress() c
+ }
+ 
+ bool TabGroupView::ShouldShowGroupLine() const {
+-  return !is_ephemeral_ && !is_collapsed_ && GetFocusProgress() < 1.0f;
++  // The indent of the tabs in an expanded vertical tab strip is enough.
++  return !is_ephemeral_ && !is_collapsed_ && GetFocusProgress() < 1.0f &&
++         (orientation_ == TabStripOrientation::kHorizontal ||
++          GetTabStripCollapseState() !=
++              tabs::VerticalTabStripCollapseState::kExpanded);
+ }
+ 
+ bool TabGroupView::ShouldShowUnfocusButton() const {
+--- a/chrome/browser/ui/views/tabs/common/tab_group_view.h
++++ b/chrome/browser/ui/views/tabs/common/tab_group_view.h
+@@ -40,7 +40,7 @@ class TabGroupView : public TabCollectio
+   METADATA_HEADER(TabGroupView, TabCollectionZOrderManager)
+ 
+  public:
+-  static constexpr int kTabLeadingPadding = 6;
++  static constexpr int kTabLeadingPadding = 14;
+   static constexpr int kFocusSwitchSlideOffset = 12;
+   static constexpr float kFocusSwitchHandoffProgress = 0.75f;
+ 
+--- a/chrome/browser/ui/views/tabs/common/tab_group_view_vertical_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_group_view_vertical_layout.cc
+@@ -22,12 +22,10 @@ namespace {
+ constexpr int kTabVerticalPadding = 4;
+ constexpr int kGroupLineWidth = 2;
+ constexpr int kGroupLineCollapsedLeadingPadding = 2;
+-constexpr int kGroupHeaderHeight = 26;
+-constexpr int kGroupHeaderVerticalMargin = 3;
+ constexpr int kFocusedHeadersGap = 2;
+ 
+ int GetGroupHeaderHeight() {
+-  return IsSpaciousUiDensity() ? kGroupHeaderHeight + 4 : kGroupHeaderHeight;
++  return GetLayoutConstant(LayoutConstant::kVerticalTabHeight);
+ }
+ }  // namespace
+ 
+@@ -46,7 +44,7 @@ views::ProposedLayout TabGroupViewVertic
+                : value;
+   };
+   int width = 0;
+-  int height = scale_for_ephemeral(kGroupHeaderVerticalMargin);
++  int height = 0;
+   auto tab_strip_collapse_state = TabGroupView().GetTabStripCollapseState();
+ 
+   gfx::Rect header_bounds;
+@@ -101,9 +99,7 @@ views::ProposedLayout TabGroupViewVertic
+       header_visible ? header_bounds : gfx::Rect());
+ 
+   if (header_visible) {
+-    height +=
+-        header_bounds.height() +
+-        scale_for_ephemeral(kGroupHeaderVerticalMargin + kTabVerticalPadding);
++    height += header_bounds.height() + scale_for_ephemeral(kTabVerticalPadding);
+     width = std::max(width, header_bounds.width() + header_bounds.x());
+   }
+ 
+@@ -180,8 +176,7 @@ views::ProposedLayout TabGroupViewVertic
+   }
+ 
+   layouts.host_size = gfx::Size(
+-      width, is_group_collapsed
+-                 ? header_bounds.height() + (2 * kGroupHeaderVerticalMargin)
+-                 : std::max(height, dragged_view_bottom));
++      width, is_group_collapsed ? header_bounds.height()
++                                : std::max(height, dragged_view_bottom));
+   return layouts;
+ }
