@@ -537,6 +537,36 @@
  
    const TabDragData* source_drag_data =
        drag_session_data.source_view_drag_data();
+@@ -432,7 +429,11 @@ bool TabDragHandler::IsDragging() const
+ }
+ 
+ bool TabDragHandler::IsViewDragging(const views::View& view) const {
+-  if (!IsDragging()) {
++  return IsDragging() && IsViewInDragSession(view);
++}
++
++bool TabDragHandler::IsViewInDragSession(const views::View& view) const {
++  if (!drag_controller_) {
+     return false;
+   }
+   for (const TabDragData& tab_data :
+@@ -479,9 +480,13 @@ views::View* TabDragHandler::GetDraggedV
+                         *group_id)) {
+       // If the tab belongs to a group that is being dragged, return the group's
+       // view instead.
+-      const TabCollectionNode* group_node = GetNodeForTabGroup(*group_id);
+-      CHECK(group_node);
+-      return group_node->view();
++      // Its node is missing while it's moved to or from the pinned tabs.
++      views::View* group_view = tab_view;
++      do {
++        group_view = group_view->parent();
++        CHECK(group_view);
++      } while (!views::IsViewClass<TabGroupView>(group_view));
++      return group_view;
+     }
+ 
+     if (tab->IsSplit()) {
 --- a/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.cc
 @@ -1006,7 +1006,8 @@ void TabStripCollectionController::Shift
@@ -810,13 +840,15 @@
    }
  
    resize_area_ = AddChildView(std::make_unique<views::ResizeArea>(this));
-@@ -1017,6 +1016,10 @@ gfx::Rect VerticalTabStripRegionView::Ge
+@@ -1020,6 +1019,12 @@ gfx::Rect VerticalTabStripRegionView::Ge
        GetLayoutConstant(
            LayoutConstant::kVerticalTabStripUncollapsedVerticalPadding) -
        tab_strip_draggable_bounds.y());
-+  // Tabs dropped on the workspace name are pinned.
++  // Tabs dropped on the workspace name are pinned. Those dropped at the bottom
++  // move to the end.
 +  if (workspace_heading_) {
 +    tab_strip_draggable_bounds.Union(workspace_heading_->GetBoundsInScreen());
++    tab_strip_draggable_bounds.Union(workspace_switcher_->GetBoundsInScreen());
 +  }
    return tab_strip_draggable_bounds;
  }
@@ -839,3 +871,31 @@
    raw_ptr<helium::WorkspaceSwitcher> workspace_switcher_ = nullptr;
    raw_ptr<views::View> gemini_button_ = nullptr;
    raw_ptr<views::ResizeArea> resize_area_ = nullptr;
+--- a/chrome/browser/ui/views/tabs/common/root_tab_collection_node.cc
++++ b/chrome/browser/ui/views/tabs/common/root_tab_collection_node.cc
+@@ -153,12 +153,12 @@ void RootTabCollectionNode::OnChildMoved
+   bool pin_state_changed = src_pinned != dst_pinned;
+ 
+   // Dragged tabs that get pinned or unpinned keep their views, which the drag
+-  // still refers to.
++  // still refers to, also while it's reverted.
+   const auto is_dragged = [&] {
+     const TabCollectionNode* const moved_node =
+         GetNodeForHandle(moved_node_handle);
+     return moved_node && moved_node->view() &&
+-           GetController()->GetDragHandler().IsViewDragging(
++           GetController()->GetDragHandler().IsViewInDragSession(
+                *moved_node->view());
+   };
+ 
+--- a/chrome/browser/ui/views/tabs/common/tab_drag_handler.h
++++ b/chrome/browser/ui/views/tabs/common/tab_drag_handler.h
+@@ -85,6 +85,8 @@ class TabDragHandler : public TabDragCon
+   // Returns true if `view` belongs to a TabCollectionNode currently being
+   // dragged.
+   bool IsViewDragging(const views::View& view) const;
++  // Like `IsViewDragging`, but also while a drag ends.
++  bool IsViewInDragSession(const views::View& view) const;
+ 
+   // Returns true if there is an ongoing drag that includes a pinned tab.
+   bool IsDraggingPinnedTabs() const;
