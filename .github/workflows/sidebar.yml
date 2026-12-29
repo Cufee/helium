@@ -52,7 +52,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: git -c credential.helper='!gh auth git-credential' push origin HEAD:refs/heads/sidebar
-      - name: Tag the source revision and list its missing archives
+      - name: Tag the source revision and list the platforms to build
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
@@ -60,23 +60,23 @@ jobs:
         run: |
           lock=.github/helium.lock.json
           git merge-base --is-ancestor "$(jq -er '.helium.commit' "$lock")" HEAD
-          version=$(python3 utils/helium_version.py --tree . --print)
+          tag=$(bash .github/scripts/fork-version.sh)
+          version=${tag%.*}
           test "$version" = "$(jq -er '.helium.tag' "$lock")"
           jq -e --arg version "$version" 'del(.helium) | keys == ["helium-linux", "helium-macos", "helium-windows"] and
             all(.[]; (.commit | test("^[0-9a-f]{40}$")) and (.tag | test("^[0-9.]+$") and startswith($version + ".")))' "$lock"
-          code=$(git log -1 --first-parent --format=%H -- . ':(exclude)README.md' ':(exclude)docs/**' ':(exclude).github/workflows/**')
-          tag="sidebar-$version-${code:0:12}"
-          # The first finished archive turns the prerelease into the latest release.
-          if ! assets=$(gh release view "$tag" --json assets --jq '.assets[].name'); then
-            gh release create "$tag" --prerelease --target "$(git rev-parse HEAD)" --title "Helium Sidebar $version" \
-              --notes 'Archives are added as each platform finishes. The macOS apps are ad hoc signed and not notarized, so macOS asks for approval in Privacy & Security on first launch.'
-            assets=
-          fi
-          builds=$(jq -c --arg assets "$assets" '[
-            (.["helium-linux"] | {os: "linux", arch: "x86_64", platform: .commit, file: "helium-\(.tag)-x86_64_linux.tar.xz"}),
-            (.["helium-macos"] | select($ENV.MACOS_RUNNER != "") | {os: "macos", arch: "arm64", platform: .commit, file: "helium_\(.tag)_arm64-macos.zip"})
-            | select(.file | IN($assets | split("\n")[]) | not)
-          ]' "$lock")
+          # The first finished platform turns the prerelease into the latest release.
+          gh release view "$tag" >/dev/null 2>&1 ||
+            gh release create "$tag" --prerelease --target "$(git rev-parse HEAD)" --title "Helium Sidebar $tag" \
+              --notes 'Archives are added as each platform finishes. The macOS app, the Windows installer and the AppImage update themselves. The macOS app is ad hoc signed and not notarized, so macOS asks for approval in Privacy & Security on first launch.'
+          offered() {
+            gh api "repos/$GITHUB_REPOSITORY/contents/$1?ref=updates" -H 'Accept: application/vnd.github.raw+json' | grep -qwF "$tag"
+          }
+          missing=()
+          offered linux/appimage-x86_64.json || missing+=(linux)
+          [[ -z $MACOS_RUNNER ]] || offered mac/appcast-arm64.xml || missing+=(macos)
+          builds=$(jq -c '. as $lock | [$ARGS.positional[] |
+            {os: ., arch: {linux: "x86_64", macos: "arm64"}[.], platform: $lock["helium-" + .].commit}]' "$lock" --args "${missing[@]}")
           {
             echo "source=$(git rev-parse HEAD)"
             echo "tag=$tag"
@@ -98,10 +98,10 @@ jobs:
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+      UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
     with:
       os: ${{ matrix.os }}
       arch: ${{ matrix.arch }}
       platform: ${{ matrix.platform }}
-      file: ${{ matrix.file }}
       source: ${{ needs.prepare.outputs.source }}
       tag: ${{ needs.prepare.outputs.tag }}

@@ -43,3 +43,24 @@ ln -s helium "$dest/chrome"
 find "$dest" -type f -exec file {} + | awk -F: '/ELF/ {print $1}' | xargs strip --strip-unneeded
 "$dest/helium-wrapper" --version | grep -F "$version"
 tar -C build -cf - "$name" | xz -T2 -6 > "output/$name.tar.xz"
+
+app="$_build_dir/Helium.AppDir"
+icons="$app/usr/share/icons/hicolor/256x256/apps"
+rm -rf "$app"
+mkdir -p "$app/opt" "$icons"
+mv "$dest" "$app/opt/helium"
+cp "$app/opt/helium/helium.desktop" "$app/"
+cp "$app/opt/helium/product_logo_256.png" "$app/helium.png"
+cp "$app/helium.png" "$icons/"
+install -m 755 package/helium-wrapper-appimage.sh "$app/AppRun"
+tools=https://github.com/AppImage
+curl -fL --retry 3 --output-dir build -O "$tools/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage" \
+  -O "$tools/type2-runtime/releases/download/20251108/runtime-x86_64"
+(cd build && sha256sum -c <<'SUMS')
+ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool-x86_64.AppImage
+2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  runtime-x86_64
+SUMS
+chmod +x build/appimagetool-x86_64.AppImage
+# Updates replace the file in place, so its name has no version.
+ARCH=$ARCH APPIMAGE_EXTRACT_AND_RUN=1 build/appimagetool-x86_64.AppImage \
+  --runtime-file build/runtime-x86_64 "$app" "output/helium-$ARCH.AppImage"

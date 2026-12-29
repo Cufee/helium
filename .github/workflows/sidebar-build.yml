@@ -13,13 +13,13 @@ on:
       R2_ACCESS_KEY_ID: { required: true }
       R2_SECRET_ACCESS_KEY: { required: true }
       R2_ENDPOINT: { required: true }
+      UPDATE_KEY: { required: true }
     inputs:
       os: { required: true, type: string }
       arch: { required: true, type: string }
       platform: { required: true, type: string }
       source: { required: true, type: string }
       tag: { required: true, type: string }
-      file: { required: true, type: string }
 
 permissions:
   contents: read
@@ -54,11 +54,15 @@ jobs:
           path: helium-chromium
           persist-credentials: false
       - name: Verify the packaging uses the pinned Helium commit
+        env:
+          TAG: ${{ inputs.tag }}
         run: |
           base=$(git ls-tree HEAD helium-chromium | awk '{print $3}')
           test "$base" = "$(jq -er '.helium.commit' helium-chromium/.github/helium.lock.json)"
           cp "helium-chromium/.github/scripts/build-sidebar-$OS.sh" build-sidebar.sh
           cp helium-chromium/.github/scripts/configure-sccache.py .
+          # The last part of the version counts the fork's commits.
+          [[ -z $TAG ]] || echo "${TAG##*.}" > revision.txt
       # Helium's own action deletes the Mac's other Xcodes and simulators.
       - if: env.OS == 'macos'
         uses: actions/setup-python@v6
@@ -119,25 +123,21 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.source }}
+          sparse-checkout: |
+            .github/scripts
+            chromium/chrome/updater
+          persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
           name: ${{ env.OS }}-${{ env.ARCH }}
           path: assets
-      # Never replace a published archive: Nix pins its hash.
-      - name: Add the archive to the release
+      - name: Add the archives to the release and offer them as an update
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
           TAG: ${{ inputs.tag }}
-          FILE: assets/${{ inputs.file }}
-        run: |
-          args=(--prerelease=false --latest)
-          if [[ $FILE == *.zip ]]; then
-            unzip -tq "$FILE"
-          else
-            xz -t "$FILE"
-            hash=$(openssl dgst -sha256 -binary "$FILE" | base64)
-            args+=(--notes "$(gh release view "$TAG" --json body --jq .body)"$'\n\n'"Linux Nix fetchurl hash: \`sha256-$hash\`")
-          fi
-          gh release upload "$TAG" "$FILE"
-          gh release edit "$TAG" "${args[@]}"
+        run: bash .github/scripts/publish-release.sh "$TAG" assets/*

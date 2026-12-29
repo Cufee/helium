@@ -10,7 +10,7 @@ mkdir -p output
 prepare_sources
 rm -rf build/download_cache
 write_gn_args "$arch" ci
-echo 'cc_wrapper="sccache"' >> "$_out_dir/args.gn"
+printf '%s\n' 'cc_wrapper="sccache"' enable_sparkle=true >> "$_out_dir/args.gn"
 python3 "$(dirname "$0")/configure-sccache.py" "$_src_dir"
 (gn_gen)
 (helium_build)
