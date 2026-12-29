@@ -193,8 +193,9 @@ content::NavigationEntry* GetUntitledHibernatedEntry(tabs::TabInterface* tab,
 
   content::NavigationEntry* const entry =
       contents->GetController().GetLastCommittedEntry();
-  return entry->GetVirtualURL() == url && entry->GetTitle().empty() ? entry
-                                                                    : nullptr;
+  return entry->GetVirtualURL() == url && entry->GetTitle().empty()
+             ? entry
+             : nullptr;
 }
 
 // Shows the title from result on handle's tab while it's still hibernated
@@ -1459,9 +1460,10 @@ void HeliumPinsService::InsertHibernatedPin(BrowserWindowInterface* browser,
     }
   }
 
-  content::WebContents* const contents = chrome::AddDeferredTab(
-      browser, pin.url, title, index, /*pin=*/true,
-      base::OptionalToPtr(GetPinStoragePartitionConfig(profile_, pin)));
+  content::WebContents* const contents =
+      chrome::AddDeferredTab(browser, pin.url, title, index, /*pin=*/true,
+                             base::OptionalToPtr(
+                                 GetPinStoragePartitionConfig(profile_, pin)));
   tabs::TabInterface* const tab = tabs::TabInterface::GetFromContents(contents);
   HeliumPinsTabController::From(tab)->SetPin(pin.id, pin.url);
 

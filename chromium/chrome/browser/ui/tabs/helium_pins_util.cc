@@ -105,7 +105,8 @@ tabs::TabInterface* FindReplacementTab(
   for (int index = 0; index < model->count(); ++index) {
     tabs::TabInterface* const tab = model->GetTabAtIndex(index);
     if (closing.contains(tab) || model->IsTabInForeground(index) ||
-        model->IsTabCollapsed(index) || WouldShowHibernatedPin(*model, index)) {
+        model->IsTabCollapsed(index) ||
+        WouldShowHibernatedPin(*model, index)) {
       continue;
     }
 

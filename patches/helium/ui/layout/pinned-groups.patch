@@ -1,10 +1,9 @@
 --- a/chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_utils.cc
 +++ b/chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_utils.cc
-@@ -302,6 +302,14 @@ void SavedTabGroupUtils::DeleteSavedGrou
+@@ -301,6 +301,14 @@ void SavedTabGroupUtils::DeleteSavedGrou
+         std::optional<TabGroupId> local_group_id = group->local_group_id();
  
          if (local_group_id) {
-           tab_group_service->RemoveGroup(local_group_id.value());
-+
 +          // Pins that are only closed come back hibernated.
 +          if (BrowserWindowInterface* const group_browser =
 +                  SavedTabGroupUtils::GetBrowserWithTabGroupId(
@@ -12,9 +11,10 @@
 +            group_browser->GetTabStripModel()->SetGroupPinned(*local_group_id,
 +                                                              false);
 +          }
++
+           tab_group_service->RemoveGroup(local_group_id.value());
            SavedTabGroupUtils::RemoveGroupFromTabstrip(nullptr,
                                                        local_group_id.value());
-         } else {
 --- a/chrome/browser/ui/tabs/tab_strip_model.cc
 +++ b/chrome/browser/ui/tabs/tab_strip_model.cc
 @@ -715,6 +715,8 @@ TabStripModel::DetachTabGroupForInsertio
@@ -306,7 +306,7 @@
    if (pin && selection_model_.focused_group().has_value()) {
      had_pinned_tabs_in_focus_session_ = true;
    }
-@@ -5471,18 +5492,21 @@ void TabStripModel::AddToNewGroupImpl(co
+@@ -5479,18 +5500,21 @@ void TabStripModel::AddToNewGroupImpl(co
    contents_data_->CreateTabGroup(std::move(group_collection));
    selection_model_.InvalidateListSelectionModel(base::PassKey<TabStripModel>());
  
@@ -330,7 +330,7 @@
        continue;
      }
  
-@@ -5497,7 +5521,7 @@ void TabStripModel::AddToNewGroupImpl(co
+@@ -5505,7 +5529,7 @@ void TabStripModel::AddToNewGroupImpl(co
      }
    }
  
@@ -339,7 +339,7 @@
  
    // Excluding the active tab, deselect all tabs being added to the group.
    // See crbug.com/40824982 for more info.
-@@ -6164,6 +6188,21 @@ void TabStripModel::SetTabsPinned(std::v
+@@ -6172,6 +6196,21 @@ void TabStripModel::SetTabsPinned(std::v
  
      tabs::TabInterface* tab = GetTabAtIndex(index);
  
@@ -531,7 +531,7 @@
        drag_session_data.source_view_drag_data();
 --- a/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.cc
-@@ -1004,7 +1004,8 @@ void TabStripCollectionController::Shift
+@@ -1006,7 +1006,8 @@ void TabStripCollectionController::Shift
      return;
    }
  
@@ -619,16 +619,17 @@
  TabGroupEditorBubbleView::BuildMoveGroupToNewWindowButton() {
    std::unique_ptr<views::LabelButton> menu_item = CreateMenuItem(
        TAB_GROUP_HEADER_CXMENU_MOVE_GROUP_TO_NEW_WINDOW,
-@@ -1107,6 +1128,8 @@ void TabGroupEditorBubbleView::DeleteGro
+@@ -1107,6 +1128,9 @@ void TabGroupEditorBubbleView::DeleteGro
    std::optional<tab_groups::SavedTabGroup> saved_group =
        tab_group_service->GetGroup(group_);
    if (!saved_group) {
-+    // Closing pins only unloads them.
++    // Closing pins only unloads them, and unpinning saves the group.
 +    browser_->GetTabStripModel()->SetGroupPinned(group_, false);
++    tab_group_service->RemoveGroup(group_);
      return CloseGroupPressed();
    }
  
-@@ -1152,6 +1175,17 @@ void TabGroupEditorBubbleView::LeaveGrou
+@@ -1152,6 +1176,17 @@ void TabGroupEditorBubbleView::LeaveGrou
  
    if (widget) {
      widget->Close();
