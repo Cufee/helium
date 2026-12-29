@@ -75,7 +75,6 @@ jobs:
       - if: env.OS == 'linux'
         name: Prepare Helium’s Linux toolchain
         run: |
-          date +%s > epoch_job_start.txt
           lscpu | grep -E 'Model name|^CPU\(s\):'
           docker build -t helium-builder -f docker/build.Dockerfile --build-arg UID="$(id -u)" --build-arg GID="$(id -g)" docker
       - if: startsWith(github.job, 'resume')
@@ -134,10 +133,10 @@ jobs:
     outputs: *result
     steps: *phase
 
-  # Chromium can outlast the six-hour limit of a hosted runner.
+  # On GitHub's Mac runners, Chromium can outlast their six-hour limit.
   resume1:
     needs: start
-    if: needs.start.outputs.complete == 'false'
+    if: inputs.os == 'macos' && needs.start.outputs.complete == 'false'
     runs-on: *runner
     outputs: *result
     steps: *phase
