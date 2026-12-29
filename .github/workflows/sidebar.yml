@@ -40,14 +40,13 @@ jobs:
         run: bash .github/scripts/check-helium-release.sh
       - if: steps.latest.outputs.sync
         uses: ./.github/actions/ci-setup
-      - name: Replay the sidebar and validate the release
+      - name: Rebase the sidebar onto the release
         if: steps.latest.outputs.sync
         run: |
-          sudo apt-get install -y quilt
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git config --global user.name 'github-actions[bot]'
+          git config --global user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git switch --detach
-          bash .github/scripts/sync-sidebar.sh "$RUNNER_TEMP/helium.lock.json"
+          python .github/scripts/sync_sidebar.py "$RUNNER_TEMP/helium.lock.json"
       - name: Fast-forward the fork only after validation
         if: steps.latest.outputs.sync
         env:

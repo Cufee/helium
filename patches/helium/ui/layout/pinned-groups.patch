@@ -637,13 +637,10 @@
      return CloseGroupPressed();
    }
  
-@@ -1152,6 +1176,17 @@ void TabGroupEditorBubbleView::LeaveGrou
+@@ -1155,6 +1179,17 @@ void TabGroupEditorBubbleView::LeaveGrou
+   }
+ }
  
-   if (widget) {
-     widget->Close();
-+  }
-+}
-+
 +void TabGroupEditorBubbleView::PinGroupPressed() {
 +  base::WeakPtr<views::Widget> widget = GetWidget()->GetWeakPtr();
 +
@@ -652,9 +649,12 @@
 +
 +  if (widget) {
 +    widget->Close();
-   }
- }
- 
++  }
++}
++
+ void TabGroupEditorBubbleView::MoveGroupToNewWindowPressed() {
+   shared_tab_group_metrics::RecordTabGroupEditorBubbleAction(
+       shared_tab_group_metrics::TabGroupEditorBubbleAction::
 --- a/chrome/browser/ui/views/tabs/groups/tab_group_editor_bubble_view.h
 +++ b/chrome/browser/ui/views/tabs/groups/tab_group_editor_bubble_view.h
 @@ -66,6 +66,7 @@ class TabGroupEditorBubbleView : public
