@@ -74,9 +74,10 @@ jobs:
           }
           missing=()
           offered linux/appimage-x86_64.json || missing+=(linux)
+          offered win/appcast.xml || missing+=(windows)
           [[ -z $MACOS_RUNNER ]] || offered mac/appcast-arm64.xml || missing+=(macos)
           builds=$(jq -c '. as $lock | [$ARGS.positional[] |
-            {os: ., arch: {linux: "x86_64", macos: "arm64"}[.], platform: $lock["helium-" + .].commit}]' "$lock" --args "${missing[@]}")
+            {os: ., arch: {linux: "x86_64", windows: "x64", macos: "arm64"}[.], platform: $lock["helium-" + .].commit}]' "$lock" --args "${missing[@]}")
           {
             echo "source=$(git rev-parse HEAD)"
             echo "tag=$tag"

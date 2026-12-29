@@ -6,7 +6,7 @@ on:
       os:
         description: Warm the compiler cache without publishing
         type: choice
-        options: [linux, macos]
+        options: [linux, macos, windows]
         required: true
   workflow_call:
     secrets:
@@ -26,14 +26,20 @@ permissions:
 
 env:
   OS: ${{ inputs.os }}
-  ARCH: ${{ inputs.arch || (inputs.os == 'macos' && 'arm64' || 'x86_64') }}
+  ARCH: ${{ inputs.arch || (inputs.os == 'macos' && 'arm64' || inputs.os == 'windows' && 'x64' || 'x86_64') }}
 
 jobs:
   build:
     if: github.repository == 'Cufee/helium'
-    runs-on: ${{ inputs.os == 'linux' && 'ubicloud-standard-30' || vars.MACOS_RUNNER }}
+    runs-on: ${{ inputs.os == 'linux' && 'ubicloud-standard-30' || inputs.os == 'windows' && (vars.WINDOWS_RUNNER || 'windows-2025') || vars.MACOS_RUNNER }}
     timeout-minutes: 1440
+    defaults:
+      run:
+        shell: bash
     steps:
+      - if: env.OS == 'windows'
+        name: Check out files with their own line endings
+        run: git config --global core.autocrlf false
       - name: Resolve the packaging pin for a cache build
         if: ${{ !inputs.platform }}
         id: pin
@@ -80,6 +86,20 @@ jobs:
         run: |
           lscpu | grep -E 'Model name|^CPU\(s\):'
           docker build -t helium-builder -f docker/build.Dockerfile --build-arg UID="$(id -u)" --build-arg GID="$(id -g)" docker
+      # A compile hits the cache only with the same system headers. This action installs the SDK.
+      - if: env.OS == 'windows'
+        name: Prepare Helium’s Windows toolchain
+        uses: ./.github/actions/prepare-environment
+      - if: env.OS == 'windows'
+        name: Install sccache
+        run: |
+          name=sccache-v0.23.0-x86_64-pc-windows-msvc
+          curl -fLO --retry 3 "https://github.com/mozilla/sccache/releases/download/v0.23.0/$name.tar.gz"
+          sha256sum -c <<< "46af930d69ee37e5a2153813d726b77597517c77a01d0744c56e2d19a4e7bc9d  $name.tar.gz"
+          tar -xzf "$name.tar.gz"
+          cygpath -w "$PWD/$name" >> "$GITHUB_PATH"
+          nproc
+          df -h
       - name: Compile and package Helium
         env:
           DEPOT_TOOLS_UPDATE: '0'
@@ -88,7 +108,7 @@ jobs:
           SCCACHE_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
           SCCACHE_BUCKET: helium-build-cache
           SCCACHE_REGION: auto
-          SCCACHE_S3_KEY_PREFIX: ${{ env.OS == 'macos' && 'macos-arm64' || 'linux-x64' }}
+          SCCACHE_S3_KEY_PREFIX: ${{ env.OS == 'macos' && 'macos-arm64' || format('{0}-x64', env.OS) }}
           SCCACHE_IDLE_TIMEOUT: '0'
           FAIL_LIMIT: ${{ inputs.tag && '1' || '0' }}
         run: |
@@ -102,6 +122,8 @@ jobs:
           printf '::add-mask::%s\n' "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY" "$SCCACHE_ENDPOINT"
           if [[ $OS == macos ]]; then
             bash build-sidebar.sh "$ARCH"
+          elif [[ $OS == windows ]]; then
+            OS=Windows_NT bash build-sidebar.sh -k "$FAIL_LIMIT"
           else
             docker run --rm -v "$PWD:/repo" -e ARCH -e DEPOT_TOOLS_UPDATE \
               -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e SCCACHE_ENDPOINT -e SCCACHE_BUCKET \
