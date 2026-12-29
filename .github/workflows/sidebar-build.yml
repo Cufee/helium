@@ -86,6 +86,12 @@ jobs:
         run: |
           lscpu | grep -E 'Model name|^CPU\(s\):'
           docker build -t helium-builder -f docker/build.Dockerfile --build-arg UID="$(id -u)" --build-arg GID="$(id -g)" docker
+      # The build needs 30 GB on Visual Studio's drive, because Siso can't follow links to another.
+      - if: env.OS == 'windows' && runner.environment == 'github-hosted'
+        name: Free disk space
+        run: |
+          rm -rf /c/ghcup /c/rtools45 /c/Julia '/c/Program Files/'{LLVM,MongoDB,PostgreSQL,'Azure Cosmos DB Emulator'} || true
+          df -h /c
       # A compile hits the cache only with the same system headers. This action installs the SDK.
       - if: env.OS == 'windows'
         name: Prepare Helium’s Windows toolchain
