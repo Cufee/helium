@@ -406,7 +406,7 @@
    // by a previous call to `AddToNewGroupImpl()`.
 --- a/chrome/browser/ui/views/frame/base_tab_strip_region_view.cc
 +++ b/chrome/browser/ui/views/frame/base_tab_strip_region_view.cc
-@@ -508,12 +508,17 @@ TabDragTarget* BaseTabStripRegionView::G
+@@ -508,12 +508,18 @@ TabDragTarget* BaseTabStripRegionView::G
    // which container is used because the first drag loop iteration just attaches
    // it.
    //
@@ -421,7 +421,8 @@
 -      pinned_tabs_scroll_view->GetBoundsInScreen().Contains(point_in_screen)) {
 +  if ((vertical &&
 +       point_in_screen.y() < tab_strip_view_->GetBoundsInScreen().y()) ||
-+      ((vertical || !drag_handler_->IsDraggingGroups()) &&
++      ((vertical || !drag_handler_->IsDraggingGroups() ||
++        drag_handler_->IsDraggingPinnedTabs()) &&
 +       pinned_tabs_scroll_view->GetVisible() &&
 +       pinned_tabs_scroll_view->GetBoundsInScreen().Contains(
 +           point_in_screen))) {
