@@ -538,7 +538,19 @@
  
    SetNotifyEnterExitOnChild(true);
    UpdateInteriorMargin();
-@@ -337,7 +353,9 @@ bool VerticalTabStripRegionView::IsPosit
+@@ -224,7 +240,10 @@ VerticalTabStripRegionView::~VerticalTab
+   }
+   hover_locks_.clear();
+ 
+-  // Prevent dangling pointer.
++  // Prevent dangling pointers. The switcher uses the heading's context menu.
++  if (workspace_switcher_) {
++    RemoveChildViewT(std::exchange(workspace_switcher_, nullptr));
++  }
+   state_controller_->SetDelegate(nullptr);
+ }
+ 
+@@ -337,7 +356,9 @@ bool VerticalTabStripRegionView::IsPosit
          }
        }
      } else if (IsHitInView(child, point)) {
@@ -549,7 +561,7 @@
      }
    }
  
-@@ -468,6 +486,24 @@ views::ProposedLayout VerticalTabStripRe
+@@ -468,6 +489,24 @@ views::ProposedLayout VerticalTabStripRe
    if (blending_with_organizer_tray) {
      available.set_width(blend_target_width);
    }
@@ -574,7 +586,7 @@
    layout.child_layouts.push_back(
        {.child_view = content_area_view_.get(),
         .visible = organizer_panel_show_percent_ < 1.0,
-@@ -976,7 +1012,7 @@ gfx::Rect VerticalTabStripRegionView::Ge
+@@ -976,7 +1015,7 @@ gfx::Rect VerticalTabStripRegionView::Ge
    // padding.
    gfx::Rect tab_strip_draggable_bounds = tab_strip_view()->GetBoundsInScreen();
    tab_strip_draggable_bounds.set_height(
