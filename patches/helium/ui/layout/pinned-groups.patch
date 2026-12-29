@@ -406,19 +406,23 @@
    // by a previous call to `AddToNewGroupImpl()`.
 --- a/chrome/browser/ui/views/frame/base_tab_strip_region_view.cc
 +++ b/chrome/browser/ui/views/frame/base_tab_strip_region_view.cc
-@@ -508,12 +508,13 @@ TabDragTarget* BaseTabStripRegionView::G
+@@ -508,12 +508,17 @@ TabDragTarget* BaseTabStripRegionView::G
    // which container is used because the first drag loop iteration just attaches
    // it.
    //
 -  // Tabs are pinned while they are dragged over the pinned tabs.
-+  // Tabs are pinned while they are dragged over the pinned tabs or above them.
++  // Tabs are pinned while they are dragged over the pinned tabs. In the
++  // sidebar, so are groups, and anything dragged above the pinned tabs.
++  const bool vertical = orientation_ == TabStripOrientation::kVertical;
    const views::ScrollView* const pinned_tabs_scroll_view =
        tab_strip_view_->pinned_tabs_scroll_view();
 -  if (!drag_handler_->IsDraggingGroups() &&
 -      pinned_tabs_scroll_view->GetVisible() &&
 -      pinned_tabs_scroll_view->GetBoundsInScreen().Contains(point_in_screen)) {
-+  if (point_in_screen.y() < tab_strip_view_->GetBoundsInScreen().y() ||
-+      (pinned_tabs_scroll_view->GetVisible() &&
++  if ((vertical &&
++       point_in_screen.y() < tab_strip_view_->GetBoundsInScreen().y()) ||
++      ((vertical || !drag_handler_->IsDraggingGroups()) &&
++       pinned_tabs_scroll_view->GetVisible() &&
 +       pinned_tabs_scroll_view->GetBoundsInScreen().Contains(
 +           point_in_screen))) {
      return &GetPinnedTabsContainer()->GetTabDragTarget(point_in_screen);

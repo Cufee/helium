@@ -450,16 +450,18 @@
  #include "chrome/browser/ui/tabs/tab_change_type.h"
  #include "chrome/browser/ui/tabs/tab_data.h"
  #include "chrome/browser/ui/tabs/tab_enums.h"
-@@ -930,7 +931,7 @@ void TabView::AddedToWidget() {
+@@ -930,7 +931,9 @@ void TabView::AddedToWidget() {
    // Recompute the hovered state as mouse events are not processed if a view
    // removed from the widget and added.
    if (!split_) {
 -    UpdateHovered(IsMouseHovered());
-+    UpdateHovered(IsMouseHovered() && !IsDragging());
++    UpdateHovered(
++        IsMouseHovered() &&
++        (orientation_ != TabStripOrientation::kVertical || !IsDragging()));
    }
  }
  
-@@ -1129,9 +1130,6 @@ views::BubbleBorder::Arrow TabView::GetA
+@@ -1129,9 +1132,6 @@ views::BubbleBorder::Arrow TabView::GetA
    if (orientation_ == TabStripOrientation::kHorizontal) {
      return views::BubbleBorder::Arrow::TOP_LEFT;
    }
@@ -469,7 +471,7 @@
    return views::BubbleBorder::Arrow::LEFT_TOP;
  }
  
-@@ -1230,6 +1228,7 @@ void TabView::OnTabStateChanged() {
+@@ -1230,6 +1230,7 @@ void TabView::OnTabStateChanged() {
    active_ = tab_strip_model->IsTabInForeground(index);
    split_ = tab->IsSplit();
    pinned_ = tab->IsPinned();
@@ -477,7 +479,7 @@
  
    SetSelection(tab->IsSelected());
    // The split paints the shared background and selection outline.
-@@ -1539,6 +1538,12 @@ const tabs::TabInterface* TabView::GetTa
+@@ -1539,6 +1540,12 @@ const tabs::TabInterface* TabView::GetTa
        collection_node_->GetNodeData());
  }
  
