@@ -450,6 +450,15 @@
  #include "chrome/browser/ui/tabs/tab_change_type.h"
  #include "chrome/browser/ui/tabs/tab_data.h"
  #include "chrome/browser/ui/tabs/tab_enums.h"
+@@ -930,7 +931,7 @@ void TabView::AddedToWidget() {
+   // Recompute the hovered state as mouse events are not processed if a view
+   // removed from the widget and added.
+   if (!split_) {
+-    UpdateHovered(IsMouseHovered());
++    UpdateHovered(IsMouseHovered() && !IsDragging());
+   }
+ }
+ 
 @@ -1129,9 +1130,6 @@ views::BubbleBorder::Arrow TabView::GetA
    if (orientation_ == TabStripOrientation::kHorizontal) {
      return views::BubbleBorder::Arrow::TOP_LEFT;

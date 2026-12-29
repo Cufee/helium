@@ -9,7 +9,18 @@
  
  #if BUILDFLAG(IS_MAC)
  // Returns true if `text` renders with Apple Color Emoji on macOS.
-@@ -275,8 +277,18 @@ TabGroupHeaderView::TabGroupHeaderView(
+@@ -225,6 +227,10 @@ TabGroupHeaderView::TabGroupHeaderView(
+                                     kTabGroupHeaderAttentionIndicatorElementId);
+   sync_icon_->SetCanProcessEventsWithinSubtree(false);
+   group_header_label_->SetCanProcessEventsWithinSubtree(false);
++  if (orientation == TabStripOrientation::kVertical) {
++    // Folder titles have no background of their own, like tab titles.
++    group_header_label_->SetSkipSubpixelRenderingOpacityCheck(true);
++  }
+   attention_indicator_->SetCanProcessEventsWithinSubtree(false);
+   if (collapse_icon_) {
+     collapse_icon_->SetCanProcessEventsWithinSubtree(false);
+@@ -275,8 +281,18 @@ TabGroupHeaderView::TabGroupHeaderView(
      collapse_icon_->SetVisible(!delegate_->ShouldUseFocusedHeaderStyle());
    }
  
@@ -30,7 +41,7 @@
    attention_indicator_->SetProperty(
        views::kMarginsKey, gfx::Insets::TLBR(0, kSyncIconLabelPadding, 0, 0));
  
-@@ -758,6 +770,12 @@ SkColor TabGroupHeaderView::GetForegroun
+@@ -758,6 +774,12 @@ SkColor TabGroupHeaderView::GetForegroun
          frame_active ? kColorTabGroupEphemeralHeaderForegroundFrameActive
                       : kColorTabGroupEphemeralHeaderForegroundFrameInactive);
    }
@@ -43,7 +54,7 @@
    return color_utils::GetColorWithMaxContrast(GetBackgroundColor());
  }
  
-@@ -785,12 +803,17 @@ void TabGroupHeaderView::UpdateColors()
+@@ -785,12 +807,17 @@ void TabGroupHeaderView::UpdateColors()
  
    // Update save tab group related items, the sync icon and attention
    // indicator.
@@ -62,7 +73,7 @@
    }
    if (tab_group_visual_data_.is_collapsed() && needs_attention_) {
      attention_indicator_->SetVisible(true);
-@@ -811,7 +834,8 @@ void TabGroupHeaderView::UpdateColors()
+@@ -811,7 +838,8 @@ void TabGroupHeaderView::UpdateColors()
  
    // Update collapse icon.
    if (collapse_icon_) {
@@ -72,7 +83,7 @@
      collapse_icon_->SetImage(ui::ImageModel::FromVectorIcon(
          tab_group_visual_data_.is_collapsed()
              ? features::IsRoundedIconsEnabled()
-@@ -827,7 +851,7 @@ void TabGroupHeaderView::UpdateColors()
+@@ -827,7 +855,7 @@ void TabGroupHeaderView::UpdateColors()
  }
  
  void TabGroupHeaderView::UpdateBackground() {
@@ -81,7 +92,16 @@
      return;
    }
    SetBackground(views::CreateRoundedRectBackground(
-@@ -867,6 +891,17 @@ void TabGroupHeaderView::UpdateEditorBub
+@@ -845,7 +873,7 @@ void TabGroupHeaderView::UpdateEditorBub
+   }
+ 
+   const bool is_hovered_or_focused =
+-      hovered.value_or(IsMouseHovered()) ||
++      (hovered.value_or(IsMouseHovered()) && !delegate_->IsDraggingTabs()) ||
+       (GetFocusManager() && Contains(GetFocusManager()->GetFocusedView()));
+   const bool is_focused = delegate_->ShouldUseFocusedHeaderStyle();
+   editor_bubble_button_->SetBorder(
+@@ -867,6 +895,17 @@ void TabGroupHeaderView::UpdateEditorBub
        is_focused ||
        (delegate_->CanShowEditorBubbleButton() &&
         (editor_bubble_tracker_.is_open() || is_hovered_or_focused)));
@@ -99,7 +119,7 @@
  }
  
  void TabGroupHeaderView::OnBubbleOpened() {
-@@ -971,5 +1006,10 @@ bool TabGroupHeaderView::IsEphemeralGrou
+@@ -971,5 +1010,10 @@ bool TabGroupHeaderView::IsEphemeralGrou
    return delegate_->IsValid() && delegate_->GetTabGroup().is_ephemeral();
  }
  
@@ -112,7 +132,33 @@
  END_METADATA
 --- a/chrome/browser/ui/views/tabs/common/tab_group_header_view.h
 +++ b/chrome/browser/ui/views/tabs/common/tab_group_header_view.h
-@@ -162,6 +162,8 @@ class TabGroupHeaderView : public views:
+@@ -81,6 +81,7 @@ class TabGroupHeaderView : public views:
+     virtual bool ShouldUseFocusedHeaderStyle() const = 0;
+     virtual bool IsUnfocusButtonFocused() const = 0;
+     virtual bool CanShowEditorBubbleButton() const = 0;
++    virtual bool IsDraggingTabs() const = 0;
+     virtual HorizontalTabClosingHelper* GetTabClosingHelper() const = 0;
+   };
+ 
+@@ -130,6 +131,8 @@ class TabGroupHeaderView : public views:
+ 
+   void OnDataChanged(const tabs::TabGroupData& tab_group_data);
+   void OnTabCountChanged();
++  void UpdateEditorBubbleButtonVisibility(
++      std::optional<bool> hovered = std::nullopt);
+ 
+   void SetFocusAnimationState(const TabGroupFocusAnimationState& state);
+ 
+@@ -146,8 +149,6 @@ class TabGroupHeaderView : public views:
+   }
+ 
+  private:
+-  void UpdateEditorBubbleButtonVisibility(
+-      std::optional<bool> hovered = std::nullopt);
+   void OnBubbleOpened();
+   void OnBubbleClosed();
+   void ShowEditorBubble();
+@@ -162,6 +163,8 @@ class TabGroupHeaderView : public views:
    gfx::Insets GetHeaderInsets() const;
    // Whether the delegate's group is an ephemeral (non-group focus) group.
    bool IsEphemeralGroup() const;
@@ -123,7 +169,15 @@
    SkColor GetBackgroundColor() const;
 --- a/chrome/browser/ui/views/tabs/common/tab_group_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_group_view.cc
-@@ -738,7 +738,11 @@ float TabGroupView::GetFocusProgress() c
+@@ -314,6 +314,7 @@ void TabGroupView::OnAnimationEnded() {
+   if (tab_group_visual_data_.is_collapsed()) {
+     UpdateChildVisibilityForCollapseState(true);
+   }
++  group_header_->UpdateEditorBubbleButtonVisibility();
+ }
+ 
+ bool TabGroupView::ShouldAnimateLayout() {
+@@ -738,7 +739,11 @@ float TabGroupView::GetFocusProgress() c
  }
  
  bool TabGroupView::ShouldShowGroupLine() const {
@@ -136,6 +190,17 @@
  }
  
  bool TabGroupView::ShouldShowUnfocusButton() const {
+@@ -789,6 +794,10 @@ bool TabGroupView::CanShowEditorBubbleBu
+           width() > GetVerticalTabStripCollapsedWidth());
+ }
+ 
++bool TabGroupView::IsDraggingTabs() const {
++  return IsDragging() && !GetDragHandler().IsDraggingGroups();
++}
++
+ HorizontalTabClosingHelper* TabGroupView::GetTabClosingHelper() const {
+   if (collection_node_ && collection_node_->GetController()) {
+     return collection_node_->GetController()->tab_closing_helper();
 --- a/chrome/browser/ui/views/tabs/common/tab_group_view.h
 +++ b/chrome/browser/ui/views/tabs/common/tab_group_view.h
 @@ -40,7 +40,7 @@ class TabGroupView : public TabCollectio
@@ -147,6 +212,14 @@
    static constexpr int kFocusSwitchSlideOffset = 12;
    static constexpr float kFocusSwitchHandoffProgress = 0.75f;
  
+@@ -95,6 +95,7 @@ class TabGroupView : public TabCollectio
+   bool ShouldUseFocusedHeaderStyle() const override;
+   bool IsUnfocusButtonFocused() const override;
+   bool CanShowEditorBubbleButton() const override;
++  bool IsDraggingTabs() const override;
+   HorizontalTabClosingHelper* GetTabClosingHelper() const override;
+ 
+   // TabCollectionAnimatingLayoutManager::Delegate:
 --- a/chrome/browser/ui/views/tabs/common/tab_group_view_vertical_layout.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_group_view_vertical_layout.cc
 @@ -22,12 +22,10 @@ namespace {
@@ -194,3 +267,152 @@
 +                                : std::max(height, dragged_view_bottom));
    return layouts;
  }
+--- a/chrome/browser/ui/views/tabs/common/dragged_tabs_container.cc
++++ b/chrome/browser/ui/views/tabs/common/dragged_tabs_container.cc
+@@ -18,6 +18,7 @@
+ #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_collection_node.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_drag_handler.h"
++#include "chrome/browser/ui/views/tabs/common/tab_group_view.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_strip_utils.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_strip_view.h"
+@@ -35,6 +36,11 @@
+ 
+ namespace {
+ 
++// How long tabs have to be held over a collapsed group to expand it.
++constexpr base::TimeDelta kExpandGroupDelay = base::Milliseconds(500);
++// The part of a collapsed group that tabs have to pass to be moved over it.
++constexpr double kCollapsedGroupCrossover = 0.8;
++
+ // Calculates the offset of the source dragged view (i.e. the main view being
+ // dragged) from the mouse.
+ gfx::Vector2d GetSourceViewOffsetFromMouse(
+@@ -522,6 +528,8 @@ void DraggedTabsContainer::ResetDragStat
+   dragging_views_bounds_ = gfx::Rect();
+   extremal_view_bounds_.reset();
+   last_move_drag_x_ = std::nullopt;
++  hovered_group_.SetView(nullptr);
++  expand_group_timer_.Stop();
+ 
+   on_scrolled_subscription_.reset();
+   // Invalidate layout after clearing `dragging_views_` so views animate to
+@@ -775,6 +783,7 @@ void DraggedTabsContainer::HandleTabDrag
+ 
+   TabDragHandler& drag_handler = GetDragHandler();
+   const views::ProposedLayout& drag_layout = GetLayoutForDrag();
++  UpdateHoveredGroup(drag_layout, dragged_tab_bounds.CenterPoint().y());
+   const auto* target = GetTargetForTabDrag(drag_layout, dragged_tab_bounds);
+ 
+   // A null target implies the drag is at the end of the container. We
+@@ -790,6 +799,46 @@ void DraggedTabsContainer::HandleTabDrag
+   }
+ }
+ 
++bool DraggedTabsContainer::IsExpandableGroup(
++    const views::ChildLayout& child_layout) const {
++  const auto* const group_view =
++      views::AsViewClass<TabGroupView>(child_layout.child_view.get());
++  return group_view && child_layout.visible && group_view->IsCollapsed() &&
++         !IsHorizontalDragSupported() && !GetDragHandler().IsDraggingGroups();
++}
++
++void DraggedTabsContainer::UpdateHoveredGroup(
++    const views::ProposedLayout& layout,
++    int y) {
++  const auto it = std::ranges::find_if(
++      layout.child_layouts, [&](const views::ChildLayout& child_layout) {
++        return y >= child_layout.bounds.y() &&
++               y < child_layout.bounds.bottom() &&
++               IsExpandableGroup(child_layout);
++      });
++  views::View* const group_view =
++      it == layout.child_layouts.end() ? nullptr : it->child_view.get();
++  if (group_view == hovered_group_.view()) {
++    return;
++  }
++  hovered_group_.SetView(group_view);
++  if (group_view) {
++    expand_group_timer_.Start(FROM_HERE, kExpandGroupDelay, this,
++                              &DraggedTabsContainer::ExpandHoveredGroup);
++  } else {
++    expand_group_timer_.Stop();
++  }
++}
++
++void DraggedTabsContainer::ExpandHoveredGroup() {
++  auto* const group_view =
++      views::AsViewClass<TabGroupView>(hovered_group_.view());
++  if (group_view && group_view->IsCollapsed()) {
++    group_view->ToggleCollapsedState(
++        ToggleTabGroupCollapsedStateOrigin::kMouse);
++  }
++}
++
+ const TabCollectionNode* DraggedTabsContainer::GetTargetForTabDrag(
+     const views::ProposedLayout& layout,
+     const gfx::Rect& dragged_tab_bounds) const {
+@@ -840,7 +889,13 @@ const TabCollectionNode* DraggedTabsCont
+                                             ? child_center_y - dragged_height
+                                             : child_center_y;
+     // Calculate the crossover midpoint between adjacent tabs.
+-    const int midpoint_y = adjusted_child_center_y + (dragged_height / 2);
++    int midpoint_y = adjusted_child_center_y + (dragged_height / 2);
++    if (IsExpandableGroup(child_layout)) {
++      midpoint_y = child_layout.bounds.y() +
++                   child_layout.bounds.height() *
++                       (is_after_dragged_views ? kCollapsedGroupCrossover
++                                               : 1 - kCollapsedGroupCrossover);
++    }
+ 
+     if (dragged_center_y < midpoint_y) {
+       return child_node;
+--- a/chrome/browser/ui/views/tabs/common/dragged_tabs_container.h
++++ b/chrome/browser/ui/views/tabs/common/dragged_tabs_container.h
+@@ -10,6 +10,7 @@
+ #include "base/memory/raw_ref.h"
+ #include "base/scoped_multi_source_observation.h"
+ #include "base/scoped_observation.h"
++#include "base/timer/timer.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_drag_scroll_handler.h"
+ #include "chrome/browser/ui/views/tabs/dragging/tab_drag_target.h"
+ #include "ui/gfx/animation/animation_delegate.h"
+@@ -17,6 +18,7 @@
+ #include "ui/gfx/geometry/rect.h"
+ #include "ui/gfx/geometry/vector2d.h"
+ #include "ui/views/view_observer.h"
++#include "ui/views/view_tracker.h"
+ 
+ class TabCollectionNode;
+ class TabDragHandler;
+@@ -27,6 +29,7 @@ enum class VerticalTabStripCollapseState
+ 
+ namespace views {
+ class View;
++struct ChildLayout;
+ struct ProposedLayout;
+ class ScrollView;
+ }  // namespace views
+@@ -223,6 +226,11 @@ class DraggedTabsContainer : public TabD
+ 
+   std::vector<const views::View*> GetDraggingViews() const;
+ 
++  // Collapsed groups expand while tabs are held over them.
++  bool IsExpandableGroup(const views::ChildLayout& child_layout) const;
++  void UpdateHoveredGroup(const views::ProposedLayout& layout, int y);
++  void ExpandHoveredGroup();
++
+   // Finds the node that the tab drag occurs *before*.
+   // A null value indicates that the drag is not before any node (i.e., at
+   // the end of the this container).
+@@ -283,6 +291,9 @@ class DraggedTabsContainer : public TabD
+   // Used to prevent jitter when dragging tabs horizontally.
+   std::optional<int> last_move_drag_x_ = std::nullopt;
+ 
++  views::ViewTracker hovered_group_;
++  base::OneShotTimer expand_group_timer_;
++
+   std::optional<base::CallbackListSubscription> on_scrolled_subscription_ =
+       std::nullopt;
+ 
