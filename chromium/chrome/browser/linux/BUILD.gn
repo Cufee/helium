@@ -1,0 +1,32 @@
+# Copyright 2026 The Helium Authors
+# You can use, redistribute, and/or modify this source code under
+# the terms of the GPL-3.0 license that can be found in the LICENSE file.
+
+import("//chrome/updater/sparkle.gni")
+
+assert(is_linux)
+
+source_set("appimage_updater") {
+  sources = [
+    "appimage_updater.cc",
+    "appimage_updater.h",
+  ]
+  defines = [ "HELIUM_UPDATE_ED_KEY=\"$sparkle_ed_key\"" ]
+  public_deps = [ "//base" ]
+  deps = [
+    "//base/version_info",
+    "//chrome/browser:browser_process",
+    "//chrome/browser/net",
+    "//chrome/browser/profiles",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/ui/webui/help",
+    "//chrome/browser/upgrade_detector",
+    "//components/helium_services",
+    "//crypto",
+    "//net",
+    "//services/network/public/cpp",
+    "//services/network/public/mojom",
+    "//third_party/boringssl",
+    "//url",
+  ]
+}

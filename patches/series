@@ -500,3 +500,4 @@ helium/ui/layout/sidebar-toolbar.patch
 helium/ui/layout/workspaces.patch
 helium/ui/layout/pinned-groups.patch
 helium/ui/layout/folders.patch
+helium/linux/appimage-updater.patch

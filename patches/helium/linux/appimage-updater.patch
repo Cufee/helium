@@ -1,0 +1,89 @@
+--- a/chrome/app/settings_strings.grdp
++++ b/chrome/app/settings_strings.grdp
+@@ -1827,7 +1827,7 @@
+         Allow automatic component updates
+       </message>
+       <message name="IDS_SETTINGS_HELIUM_SERVICES_UPDATE_DESCRIPTION" desc="Description of the toggle for automatic update downloads">
+-        Helium will automatically check for component updates and install them. We recommend keeping this setting enabled. On Linux, browser updates are handled by your distro's package manager. Please check for Helium package updates at least every week.
++        Helium will automatically check for component updates and install them. We recommend keeping this setting enabled. The AppImage also updates the browser itself. Other packages are updated by your distro's package manager, so please check for Helium package updates at least every week.
+       </message>
+     </if>
+     <message name="IDS_SETTINGS_HELIUM_SERVICES_UBO" desc="Description of the toggle for uBO filter lists">
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1972,6 +1972,7 @@ source_set("core") {
+       ":fullscreen",
+       ":shell_integration_linux",
+       "//chrome/browser/lifetime",
++      "//chrome/browser/linux:appimage_updater",
+       "//components/os_crypt/browser:posix_key_provider",
+       "//third_party/libxml:xml_writer",
+       "//ui/linux:display_server_utils",
+--- a/chrome/browser/chrome_browser_main_extra_parts_linux.cc
++++ b/chrome/browser/chrome_browser_main_extra_parts_linux.cc
+@@ -10,6 +10,7 @@
+ #include "base/environment.h"
+ #include "base/metrics/histogram_functions.h"
+ #include "build/build_config.h"
++#include "chrome/browser/linux/appimage_updater.h"
+ #include "ui/linux/display_server_utils.h"
+ 
+ namespace {
+@@ -55,5 +56,6 @@ ChromeBrowserMainExtraPartsLinux::~Chrom
+ 
+ void ChromeBrowserMainExtraPartsLinux::PostBrowserStart() {
+   RecordDisplayServerProtocolSupport();
++  helium::StartAppImageUpdater();
+   ChromeBrowserMainExtraPartsOzone::PostBrowserStart();
+ }
+--- a/chrome/browser/first_run/upgrade_util_linux.cc
++++ b/chrome/browser/first_run/upgrade_util_linux.cc
+@@ -12,6 +12,7 @@
+ #include "base/path_service.h"
+ #include "base/process/launch.h"
+ #include "chrome/browser/first_run/upgrade_util_linux.h"
++#include "chrome/browser/linux/appimage_updater.h"
+ 
+ namespace {
+ 
+@@ -25,6 +26,13 @@ bool RelaunchChromeBrowserImpl(const bas
+   base::LaunchOptions options;
+   // Don't set NO_NEW_PRIVS on the relaunched browser process.
+   options.allow_new_privs = true;
++  // The files of an AppImage are unmounted when this process exits.
++  if (const base::FilePath appimage = helium::GetAppImagePath();
++      !appimage.empty()) {
++    base::CommandLine appimage_command_line(command_line);
++    appimage_command_line.SetProgram(appimage);
++    return base::LaunchProcess(appimage_command_line, options).IsValid();
++  }
+   return base::LaunchProcess(command_line, options).IsValid();
+ }
+ 
+--- a/chrome/browser/ui/webui/help/BUILD.gn
++++ b/chrome/browser/ui/webui/help/BUILD.gn
+@@ -66,10 +66,6 @@ source_set("help") {
+       sources = [ "version_updater_basic.cc" ]
+     }
+   }
+-
+-  if (is_linux) {
+-    sources = [ "version_updater_basic.cc" ]
+-  }
+ }
+ 
+ if (!is_android) {
+--- a/chrome/browser/upgrade_detector/upgrade_detector_impl.cc
++++ b/chrome/browser/upgrade_detector/upgrade_detector_impl.cc
+@@ -482,6 +482,11 @@ void UpgradeDetectorImpl::Init() {
+     variations_service->AddObserver(this);
+   }
+ 
++#if BUILDFLAG(IS_LINUX)
++  // The AppImage updater reports what it installed.
++  g_browser_process->GetBuildState()->AddObserver(this);
++#endif
++
+ #if BUILDFLAG(ENABLE_UPDATE_NOTIFICATIONS)
+   // Start checking for outdated builds sometime after startup completes.
+   content::GetUIThreadTaskRunner({base::TaskPriority::BEST_EFFORT})
