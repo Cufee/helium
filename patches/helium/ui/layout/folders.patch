@@ -298,7 +298,7 @@
  
    on_scrolled_subscription_.reset();
    // Invalidate layout after clearing `dragging_views_` so views animate to
-@@ -775,6 +783,7 @@ void DraggedTabsContainer::HandleTabDrag
+@@ -775,12 +783,16 @@ void DraggedTabsContainer::HandleTabDrag
  
    TabDragHandler& drag_handler = GetDragHandler();
    const views::ProposedLayout& drag_layout = GetLayoutForDrag();
@@ -306,7 +306,16 @@
    const auto* target = GetTargetForTabDrag(drag_layout, dragged_tab_bounds);
  
    // A null target implies the drag is at the end of the container. We
-@@ -790,6 +799,46 @@ void DraggedTabsContainer::HandleTabDrag
+   // intentionally invalidate layout here to support resizing the container as
+   // the drag exceeds its bounds.
+   if (drag_handler.HandleDraggedTabsIntoPosition(*collection_node_, target)) {
++    // The tabs are no longer over the group once they move past it.
++    hovered_group_.SetView(nullptr);
++    expand_group_timer_.Stop();
+     if (drag_axes_ == DragAxes::kHorizontalOnly) {
+       last_move_drag_x_ = point_in_container.x();
+     }
+@@ -790,6 +802,46 @@ void DraggedTabsContainer::HandleTabDrag
    }
  }
  
@@ -353,21 +362,36 @@
  const TabCollectionNode* DraggedTabsContainer::GetTargetForTabDrag(
      const views::ProposedLayout& layout,
      const gfx::Rect& dragged_tab_bounds) const {
-@@ -840,7 +889,13 @@ const TabCollectionNode* DraggedTabsCont
+@@ -797,6 +849,7 @@ const TabCollectionNode* DraggedTabsCont
+   // was seen, the bounds of the later views must be adjusted to discount the
+   // size of the dragged view.
+   bool is_after_dragged_views = false;
++  bool is_first = true;
+ 
+   // Loop through the layout, until we find the first child view that appears
+   // *below* the dragged view(s). If horizontal dragging is supported, then
+@@ -840,11 +893,20 @@ const TabCollectionNode* DraggedTabsCont
                                              ? child_center_y - dragged_height
                                              : child_center_y;
      // Calculate the crossover midpoint between adjacent tabs.
 -    const int midpoint_y = adjusted_child_center_y + (dragged_height / 2);
 +    int midpoint_y = adjusted_child_center_y + (dragged_height / 2);
 +    if (IsExpandableGroup(child_layout)) {
-+      midpoint_y = child_layout.bounds.y() +
-+                   child_layout.bounds.height() *
-+                       (is_after_dragged_views ? kCollapsedGroupCrossover
-+                                               : 1 - kCollapsedGroupCrossover);
++      // Tabs can't be dragged far above the first group without leaving.
++      const double crossover = is_after_dragged_views ? kCollapsedGroupCrossover
++                               : is_first ? 0.5
++                                          : 1 - kCollapsedGroupCrossover;
++      midpoint_y =
++          child_layout.bounds.y() + child_layout.bounds.height() * crossover;
 +    }
  
      if (dragged_center_y < midpoint_y) {
        return child_node;
+     }
++    is_first = false;
+   }
+   return nullptr;
+ }
 --- a/chrome/browser/ui/views/tabs/common/dragged_tabs_container.h
 +++ b/chrome/browser/ui/views/tabs/common/dragged_tabs_container.h
 @@ -10,6 +10,7 @@
