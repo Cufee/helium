@@ -329,7 +329,18 @@
    ]
 --- a/chrome/browser/ui/views/frame/browser_frame_view_mac.mm
 +++ b/chrome/browser/ui/views/frame/browser_frame_view_mac.mm
-@@ -452,7 +452,7 @@ void BrowserFrameViewMac::UpdateHeliumFu
+@@ -440,6 +440,10 @@ void BrowserFrameViewMac::UpdateHeliumFu
+                                   ? static_cast<views::View*>(
+                                         browser_view->tab_strip_view())
+                                   : browser_view->toolbar();
++  if (browser_view->IsToolbarInSidebar() &&
++      browser_view->GetHeightOfCaptionButtonsOppositeSidebar() > 0) {
++    controls_row = browser_view->top_container();
++  }
+   if (!controls_row) {
+     helium_fullscreen_controls_host_->SetVisible(false);
+     return;
+@@ -452,7 +456,7 @@ void BrowserFrameViewMac::UpdateHeliumFu
    bounds.Offset(0, row_bounds.y());
    helium_fullscreen_controls_host_->SetBoundsRect(bounds);
    helium_fullscreen_controls_.alphaValue =
@@ -469,7 +480,21 @@
      gfx::Point test_point(point);
      if (ConvertedHitTest(parent(), toolbar_, &test_point)) {
        if (toolbar_->IsPositionInWindowCaption(test_point)) {
-@@ -5251,6 +5281,9 @@ void BrowserView::Layout(PassKey) {
+@@ -5083,6 +5113,13 @@ int BrowserView::NonClientHitTest(const
+         return HTNOWHERE;
+       }
+     }
++  } else if (IsToolbarInSidebar()) {
++    gfx::Point test_point(point);
++    if (ConvertedHitTest(parent(), top_container_, &test_point) &&
++        top_container_->IsPositionInWindowCaption(test_point)) {
++      // As above, for a hidden sidebar.
++      return HTNOWHERE;
++    }
+   } else if (GetTabStripVisible()) {
+     // Determine if the Horizontal TabStrip exists and is capable of being
+     // clicked on. We might be a popup window without a TabStrip. Use
+@@ -5251,6 +5288,9 @@ void BrowserView::Layout(PassKey) {
  #if BUILDFLAG(IS_MAC)
    GetFrameView()->UpdateHeliumFullscreenWindowControls();
  #endif
@@ -479,7 +504,7 @@
    GetFrameView()->UpdateMinimumSize();
  
    if (omnibox::IsWebUIOmniboxInBrowserViewEnabled()) {
-@@ -5888,7 +5921,7 @@ void BrowserView::UpdateFastResizeForCon
+@@ -5888,7 +5928,7 @@ void BrowserView::UpdateFastResizeForCon
  }
  
  int BrowserView::GetClientAreaTop() {
@@ -597,7 +622,22 @@
        auto& top_container_children = top_container_layout.children;
        auto bookmarks_child = top_container_children.find(views().bookmark_bar);
        if (bookmarks_child != top_container_children.end() &&
-@@ -1568,6 +1579,18 @@ BrowserViewTabbedLayoutImpl::CalculatePr
+@@ -1216,7 +1227,13 @@ BrowserViewTabbedLayoutImpl::CalculatePr
+ 
+     params.SetTop(top_container_layout.bounds.bottom());
+ 
+-    if (zen.enabled) {
++    // With the toolbar in the sidebar, the top only has the caption buttons
++    // opposite it.
++    const auto& opposite_exclusion = vertical_right_aligned
++                                         ? browser_params.leading_exclusion
++                                         : browser_params.trailing_exclusion;
++    if (zen.enabled &&
++        (!IsToolbarInSidebar() || !opposite_exclusion.IsEmpty())) {
+       AdjustTopContainerForZenMode(top_container_layout, params,
+                                    zen.top_chrome_ratio);
+     }
+@@ -1568,6 +1585,18 @@ BrowserViewTabbedLayoutImpl::CalculatePr
          views().vertical_tab_strip_region_view, views().browser_view);
      CHECK(tabstrip_bounds);
  
@@ -616,7 +656,7 @@
      bool has_leading_exclusion = false;
  
      // If the toolbar is not in the browser, then the exclusion isn't either.
-@@ -1693,6 +1716,15 @@ gfx::Rect BrowserViewTabbedLayoutImpl::C
+@@ -1693,6 +1722,15 @@ gfx::Rect BrowserViewTabbedLayoutImpl::C
      }
      layout.AddChild(views().toolbar, toolbar_bounds,
                      toolbar_visible && toolbar_bounds.height() > 0);
@@ -632,7 +672,7 @@
    }
  
    // Clamp the margins visually by overlapping toolbar and the tab strip
-@@ -1709,7 +1741,8 @@ gfx::Rect BrowserViewTabbedLayoutImpl::C
+@@ -1709,7 +1747,8 @@ gfx::Rect BrowserViewTabbedLayoutImpl::C
    }
  
    // Lay out the bookmarks bar if one is present.
@@ -1132,21 +1172,52 @@
      "helium.browser.vertical_right_aligned";
 --- a/chrome/browser/ui/views/frame/opaque_browser_frame_view.cc
 +++ b/chrome/browser/ui/views/frame/opaque_browser_frame_view.cc
-@@ -537,12 +537,15 @@ bool OpaqueBrowserFrameView::ShouldShowC
+@@ -537,17 +537,28 @@ bool OpaqueBrowserFrameView::ShouldShowC
  }
  
  void OpaqueBrowserFrameView::SetCaptionButtonsOpacity(float opacity) {
 -  auto apply = [opacity](views::Button* view) {
-+  // Buttons above the sidebar need a layer, because it paints to one.
-+  const bool needs_layer =
-+      opacity < 1.0f || GetBrowserView()->IsToolbarInSidebar();
-+  auto apply = [opacity, needs_layer](views::Button* view) {
++  BrowserView* const browser_view = GetBrowserView();
++  const bool toolbar_in_sidebar = browser_view->IsToolbarInSidebar();
++  auto apply = [this, browser_view, toolbar_in_sidebar,
++                opacity](views::Button* view) {
      if (!view) {
        return;
      }
-     view->SetCanProcessEventsWithinSubtree(opacity > 0.0f);
+-    view->SetCanProcessEventsWithinSubtree(opacity > 0.0f);
 -    if (opacity < 1.0f) {
-+    if (needs_layer) {
++    const bool is_trailing = view->bounds().CenterPoint().x() > width() / 2;
++    const float button_opacity =
++        toolbar_in_sidebar &&
++                is_trailing == browser_view->IsVerticalTabStripRightAligned()
++            ? browser_view->zen_mode().GetSideChromeRevealRatio()
++            : opacity;
++    view->SetCanProcessEventsWithinSubtree(button_opacity > 0.0f);
++    // Buttons above the sidebar need a layer, because it paints to one.
++    if (button_opacity < 1.0f || toolbar_in_sidebar ||
++        browser_view->IsWindowControlsOverlayEnabled()) {
        if (!view->layer()) {
          view->SetPaintToLayer();
          view->layer()->SetFillsBoundsOpaquely(false);
+       }
+-      view->layer()->SetOpacity(opacity);
++      view->layer()->SetOpacity(button_opacity);
+     } else if (view->layer()) {
+       view->DestroyLayer();
+     }
+--- a/chrome/browser/ui/views/frame/tab_modal_dialog_host.cc
++++ b/chrome/browser/ui/views/frame/tab_modal_dialog_host.cc
+@@ -128,6 +128,13 @@ void TabModalDialogHost::OnWidgetBoundsC
+ }
+ 
+ int TabModalDialogHost::GetToolbarOverlappingYCoordinate() {
++  if (browser_view_->IsToolbarInSidebar()) {
++    views::View* const contents_container = browser_view_->contents_container();
++    return contents_container
++        ->ConvertRectToWidget(contents_container->GetLocalBounds())
++        .y();
++  }
++
+   gfx::Rect toolbar_coordinates_in_browser =
+       browser_view_->toolbar()->ConvertRectToWidget(
+           browser_view_->toolbar()->GetLocalBounds());

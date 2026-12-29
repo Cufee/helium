@@ -177,7 +177,7 @@ void ZenModeController::ToggleSideChrome() {
 }
 
 void ZenModeController::ToggleTopChrome() {
-  if (!IsEnabled()) {
+  if (!IsEnabled() || view_->IsToolbarInSidebar()) {
     return;
   }
 
