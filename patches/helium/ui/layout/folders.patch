@@ -370,7 +370,7 @@
  
    // Loop through the layout, until we find the first child view that appears
    // *below* the dragged view(s). If horizontal dragging is supported, then
-@@ -840,11 +893,20 @@ const TabCollectionNode* DraggedTabsCont
+@@ -840,11 +893,24 @@ const TabCollectionNode* DraggedTabsCont
                                              ? child_center_y - dragged_height
                                              : child_center_y;
      // Calculate the crossover midpoint between adjacent tabs.
@@ -383,6 +383,10 @@
 +                                          : 1 - kCollapsedGroupCrossover;
 +      midpoint_y =
 +          child_layout.bounds.y() + child_layout.bounds.height() * crossover;
++      if (!is_after_dragged_views) {
++        // Several tabs move together, so measure from the top one.
++        midpoint_y += (dragged_height - child_layout.bounds.height()) / 2;
++      }
 +    }
  
      if (dragged_center_y < midpoint_y) {
