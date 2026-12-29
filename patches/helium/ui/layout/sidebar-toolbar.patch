@@ -329,7 +329,15 @@
    ]
 --- a/chrome/browser/ui/views/frame/browser_frame_view_mac.mm
 +++ b/chrome/browser/ui/views/frame/browser_frame_view_mac.mm
-@@ -38,6 +38,7 @@
+@@ -7,6 +7,7 @@
+ #include <algorithm>
+ #include <vector>
+ 
++#include "base/apple/foundation_util.h"
+ #include "base/command_line.h"
+ #include "base/containers/fixed_flat_map.h"
+ #include "base/functional/bind.h"
+@@ -38,6 +39,7 @@
  #include "chrome/browser/ui/views/frame/browser_widget.h"
  #include "chrome/browser/ui/views/frame/caption_button_placeholder_container.h"
  #include "chrome/browser/ui/views/frame/tab_strip_region_view.h"
@@ -337,7 +345,15 @@
  #import "chrome/browser/ui/views/helium/fullscreen_window_controls_mac.h"
  #include "chrome/browser/ui/views/helium/native_frame_materials.h"
  #include "chrome/browser/ui/views/tabs/tab_strip.h"
-@@ -440,6 +441,10 @@ void BrowserFrameViewMac::UpdateHeliumFu
+@@ -49,6 +51,7 @@
+ #include "chrome/common/chrome_switches.h"
+ #include "chrome/common/pref_names.h"
+ #include "components/prefs/pref_service.h"
++#import "components/remote_cocoa/app_shim/browser_native_widget_window_mac.h"
+ #include "components/remote_cocoa/common/native_widget_ns_window.mojom.h"
+ #include "ui/base/hit_test.h"
+ #include "ui/base/theme_provider.h"
+@@ -440,6 +443,10 @@ void BrowserFrameViewMac::UpdateHeliumFu
                                    ? static_cast<views::View*>(
                                          browser_view->tab_strip_view())
                                    : browser_view->toolbar();
@@ -348,7 +364,7 @@
    if (!controls_row) {
      helium_fullscreen_controls_host_->SetVisible(false);
      return;
-@@ -452,7 +457,7 @@ void BrowserFrameViewMac::UpdateHeliumFu
+@@ -452,7 +459,7 @@ void BrowserFrameViewMac::UpdateHeliumFu
    bounds.Offset(0, row_bounds.y());
    helium_fullscreen_controls_host_->SetBoundsRect(bounds);
    helium_fullscreen_controls_.alphaValue =
@@ -357,6 +373,49 @@
    helium_fullscreen_controls_host_->SetVisible(
        (in_tab_strip ? browser_view->GetTabStripVisible()
                      : browser_view->IsToolbarVisible()) &&
+@@ -590,6 +597,15 @@ BrowserFrameViewMac::GetCaptionButtonBou
+   }
+   // LINT.ThenChange(//chrome/browser/ui/views/frame/immersive_mode_controller_mac.mm:MacTabStripInsets)
+ 
++  // The buttons line up with the first row of the sidebar, even across from it.
++  if (GetBrowserView()->IsToolbarInSidebar()) {
++    const float margin =
++        (ToolbarView::kSidebarTopRowHeight - result.bounds.height()) / 2;
++    result.bounds.set_y(margin);
++    result.margins.set_top(margin).set_bottom(margin);
++    result.bounds.Offset(GetTrafficLightsOffset(), 0);
++  }
++
+   // Mirror for when caption buttons are on the "wrong" side.
+   if (!CaptionButtonsOnLeadingEdge()) {
+     result.bounds.set_x(width() - (result.bounds.x() + result.bounds.width()));
+@@ -629,11 +645,26 @@ void BrowserFrameViewMac::Layout(PassKey
+     LayoutWindowControlsOverlay();
+   }
+   LayoutSuperclass<BrowserFrameView>(this);
++
++  base::apple::ObjCCast<BrowserNativeWidgetWindow>(
++      GetWidget()->GetNativeWindow().GetNativeNSWindow())
++      .trafficLightsOffset = GetTrafficLightsOffset();
+ }
+ 
+ ///////////////////////////////////////////////////////////////////////////////
+ // BrowserFrameViewMac, private:
+ 
++int BrowserFrameViewMac::GetTrafficLightsOffset() const {
++  // The padding of a sidebar that floats, as in the layout of BrowserView.
++  constexpr int kFloatingSidebarPadding = 8;
++  const BrowserView* const browser_view = GetBrowserView();
++  return browser_view->IsToolbarInSidebar() &&
++                 browser_view->zen_mode().IsSidebarFloatingOnSide(
++                     /*right_aligned=*/!CaptionButtonsOnLeadingEdge())
++             ? kFloatingSidebarPadding
++             : 0;
++}
++
+ void BrowserFrameViewMac::PaintThemedFrame(gfx::Canvas* canvas) {
+   // On macOS the origin of the BrowserFrameViewMac is (0,0) so no
+   // further modification is necessary. See
 --- a/chrome/browser/ui/views/frame/browser_frame_view_win.cc
 +++ b/chrome/browser/ui/views/frame/browser_frame_view_win.cc
 @@ -46,6 +46,7 @@
@@ -645,7 +704,7 @@
        AdjustTopContainerForZenMode(top_container_layout, params,
                                     zen.top_chrome_ratio);
      }
-@@ -1568,6 +1585,18 @@ BrowserViewTabbedLayoutImpl::CalculatePr
+@@ -1568,6 +1585,20 @@ BrowserViewTabbedLayoutImpl::CalculatePr
          views().vertical_tab_strip_region_view, views().browser_view);
      CHECK(tabstrip_bounds);
  
@@ -653,7 +712,9 @@
 +      const auto& exclusion = vertical_right_aligned
 +                                  ? browser_params.trailing_exclusion
 +                                  : browser_params.leading_exclusion;
-+      const int inset = std::max(0, base::ClampCeil(exclusion.content.width()) -
++      constexpr int kCaptionButtonsMargin = 4;
++      const int inset = std::max(0, base::ClampCeil(exclusion.content.width()) +
++                                        kCaptionButtonsMargin -
 +                                        zen.vertical_tab_strip_padding);
 +      views::AsViewClass<ToolbarView>(views().toolbar)
 +          ->SetSidebarCaptionInsets(vertical_right_aligned
@@ -664,7 +725,7 @@
      bool has_leading_exclusion = false;
  
      // If the toolbar is not in the browser, then the exclusion isn't either.
-@@ -1693,6 +1722,15 @@ gfx::Rect BrowserViewTabbedLayoutImpl::C
+@@ -1693,6 +1724,15 @@ gfx::Rect BrowserViewTabbedLayoutImpl::C
      }
      layout.AddChild(views().toolbar, toolbar_bounds,
                      toolbar_visible && toolbar_bounds.height() > 0);
@@ -680,7 +741,7 @@
    }
  
    // Clamp the margins visually by overlapping toolbar and the tab strip
-@@ -1709,7 +1747,8 @@ gfx::Rect BrowserViewTabbedLayoutImpl::C
+@@ -1709,7 +1749,8 @@ gfx::Rect BrowserViewTabbedLayoutImpl::C
    }
  
    // Lay out the bookmarks bar if one is present.
@@ -1229,3 +1290,80 @@
    gfx::Rect toolbar_coordinates_in_browser =
        browser_view_->toolbar()->ConvertRectToWidget(
            browser_view_->toolbar()->GetLocalBounds());
+--- a/chrome/browser/ui/views/frame/browser_frame_view_mac.h
++++ b/chrome/browser/ui/views/frame/browser_frame_view_mac.h
+@@ -103,6 +103,9 @@ class BrowserFrameViewMac : public Brows
+   // Content fullscreen temporarily hides them without changing this result.
+   bool ShouldUseHeliumFullscreenWindowControls() const;
+ 
++  // Distance the traffic lights move with a sidebar that floats below them.
++  int GetTrafficLightsOffset() const;
++
+   // Calculate the y offset the top UI needs to shift down due to showing the
+   // slide down menu bar at the very top in full screen.
+   int TopUIFullscreenYOffset() const;
+--- a/components/remote_cocoa/app_shim/browser_native_widget_window_mac.h
++++ b/components/remote_cocoa/app_shim/browser_native_widget_window_mac.h
+@@ -17,6 +17,9 @@ REMOTE_COCOA_APP_SHIM_EXPORT
+ // Helium hosts the controls in its tab strip or toolbar.
+ - (void)setAppKitFullscreenOverlaySuppressed:(BOOL)suppressed;
+ 
++// Distance the traffic lights move down and away from the edge of the window.
++@property(nonatomic) CGFloat trafficLightsOffset;
++
+ // A controller that keeps a small portion (0.5px) of the fullscreen AppKit
+ // NSWindow on screen.
+ // This controller is used as a workaround for an AppKit bug
+--- a/components/remote_cocoa/app_shim/browser_native_widget_window_mac.mm
++++ b/components/remote_cocoa/app_shim/browser_native_widget_window_mac.mm
+@@ -22,6 +22,7 @@ const double kThinControllerHeight = 0.5
+ @interface NSThemeFrame (PrivateBrowserNativeWidgetAPI)
+ - (CGFloat)_titlebarHeight;
+ - (CGFloat)_minXTitlebarWidgetInset;
++- (void)_tileTitlebarAndRedisplay:(BOOL)redisplay;
+ - (CGFloat)_getCachedWindowCornerRadius;
+ - (void)setStyleMask:(NSUInteger)styleMask;
+ - (void)setButtonRevealAmount:(double)amount;
+@@ -70,7 +71,7 @@ WEAK_IMPORT_ATTRIBUTE
+     bridge->host()->GetWindowFrameTitlebarHeight(&overrideTitlebarHeight,
+                                                  &titlebarHeight);
+     if (overrideTitlebarHeight) {
+-      return titlebarHeight;
++      return titlebarHeight + 2 * self.trafficLightsOffset;
+     }
+   }
+ 
+@@ -81,7 +82,12 @@ WEAK_IMPORT_ATTRIBUTE
+   // Both macOS 15- and macOS 26+ use the same inset here, but
+   // 1px is invisible on macOS 15- for some reason. Ideally it should be 11px here,
+   // but since it appears visually to be 11, we just use 10 here for both styles.
+-  return 10.0;
++  return 10.0 + self.trafficLightsOffset;
++}
++
++- (CGFloat)trafficLightsOffset {
++  return base::apple::ObjCCast<BrowserNativeWidgetWindow>(self.window)
++      .trafficLightsOffset;
+ }
+ 
+ // Override -_getCachedWindowCornerRadius rather than -_cornerRadius because the
+@@ -168,6 +174,19 @@ WEAK_IMPORT_ATTRIBUTE
+ }
+ 
+ @synthesize thinTitlebarViewController = _thinTitlebarViewController;
++@synthesize trafficLightsOffset = _trafficLightsOffset;
++
++- (void)setTrafficLightsOffset:(CGFloat)offset {
++  if (_trafficLightsOffset == offset) {
++    return;
++  }
++  _trafficLightsOffset = offset;
++  auto* frame =
++      base::apple::ObjCCast<BrowserWindowFrame>(self.contentView.superview);
++  if ([frame respondsToSelector:@selector(_tileTitlebarAndRedisplay:)]) {
++    [frame _tileTitlebarAndRedisplay:YES];
++  }
++}
+ 
+ // NSWindow (PrivateAPI) overrides.
+ 
