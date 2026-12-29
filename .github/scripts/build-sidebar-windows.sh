@@ -18,21 +18,22 @@ cd /c/hw
 sccache --start-server
 trap 'sccache --show-stats --stats-format=json' EXIT
 python -m pip install requests Pillow
-python - <<'PY'
+# With -c, unlike a script on stdin, Windows can start the worker processes this uses.
+python -c '
 import build
 from scripts import gn
 
 build.prepare_source(build.parse_args())
 gn.write_args(arm=False, dev=False)
-PY
+'
 rm -rf build/download_cache
 echo enable_winsparkle=true >> build/src/out/Default/args.gn
 python configure-sccache.py build/src
-python - "$@" <<'PY'
+python -c '
 import sys
 from scripts import gn
 
 gn.gen()
 gn.autoninja((*sys.argv[1:], *gn.RELEASE_TARGETS))
-PY
+' "$@"
 python package.py --output-dir "$output"
