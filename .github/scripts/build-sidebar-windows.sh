@@ -3,32 +3,35 @@
 set -euo pipefail
 
 output=$PWD/output
-mkdir /c/hw
-# The build needs more space than GitHub's C: has. Chromium's scripts fail when the source is on
-# another drive than Visual Studio, so keep a disk image on D: and mount it on C:.
-[[ ! -d /d ]] || diskpart <<'DISK'
-create vdisk file=D:\hw.vhdx maximum=200000 type=expandable
-attach vdisk
-create partition primary
-format fs=ntfs quick
-assign mount=C:\hw
-DISK
-cp -r . /c/hw
-cd /c/hw
+cd /c/helium-windows # The action copies the checkout here to keep paths short.
 sccache --start-server
 trap 'sccache --show-stats --stats-format=json' EXIT
 python -m pip install requests Pillow
 # With -c, unlike a script on stdin, Windows can start the worker processes this uses.
 python -c '
 import build
-from scripts import gn
 
 build.prepare_source(build.parse_args())
-gn.write_args(arm=False, dev=False)
 '
 rm -rf build/download_cache
+mkdir build/src/out
+# GitHub's C: has no space for the output, and Chromium's scripts need it on the same drive as
+# Visual Studio. Mount a disk image from D: there. Siso can't start if the source is on it too.
+[[ ! -d /d ]] || diskpart <<'DISK'
+create vdisk file=D:\out.vhdx maximum=200000 type=expandable
+attach vdisk
+create partition primary
+format fs=ntfs quick
+assign mount=C:\helium-windows\build\src\out
+DISK
+python -c '
+from scripts import gn
+
+gn.write_args(arm=False, dev=False)
+'
 echo enable_winsparkle=true >> build/src/out/Default/args.gn
 python configure-sccache.py build/src
+df -h
 python -c '
 import sys
 from scripts import gn
