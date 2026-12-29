@@ -10,7 +10,17 @@
 
 To move the toolbar back to the top, turn off **Settings → Appearance and behavior → Show the toolbar in the sidebar**.
 
-[Downloads](https://github.com/Cufee/helium/releases) · The links below are for the original Helium.
+## Install
+
+Get the files from the [latest release](https://github.com/Cufee/helium/releases/latest).
+
+- **macOS** (Apple silicon): unzip `helium_…_arm64-macos.zip` and move Helium to Applications. The app has no Apple certificate, so macOS blocks the first launch. Allow it in **System Settings → Privacy & Security**. For the same reason, macOS asks for your login password after each update before Helium can read its saved passwords and cookies.
+- **Windows** (x64): run `helium_…_x64-installer.exe`.
+- **Linux** (x86_64): run `helium-x86_64.AppImage`. The `.tar.xz` is for Nix and other packages.
+
+Helium updates itself on macOS, on Windows and as an AppImage. Copies installed by Nix don't.
+
+The links below are for the original Helium.
 
 ---
 
