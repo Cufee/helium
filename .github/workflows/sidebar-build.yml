@@ -32,6 +32,7 @@ jobs:
   build:
     if: github.repository == 'Cufee/helium'
     runs-on: ${{ inputs.os == 'linux' && 'ubicloud-standard-30' || vars.MACOS_RUNNER }}
+    timeout-minutes: 1440
     steps:
       - name: Resolve the packaging pin for a cache build
         if: ${{ !inputs.platform }}
@@ -58,10 +59,18 @@ jobs:
           test "$base" = "$(jq -er '.helium.commit' helium-chromium/.github/helium.lock.json)"
           cp "helium-chromium/.github/scripts/build-sidebar-$OS.sh" build-sidebar.sh
           cp helium-chromium/.github/scripts/configure-sccache.py .
+      # Helium's own action deletes the Mac's other Xcodes and simulators.
       - if: env.OS == 'macos'
-        uses: ./.github/actions/prepare-environment
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
       - if: env.OS == 'macos'
-        run: brew install sccache
+        name: Prepare Helium’s macOS toolchain
+        run: |
+          bash .github/scripts/github_setup_env_toolchain.sh
+          brew install sccache
+          xcodebuild -version
+          xcodebuild -downloadComponent MetalToolchain
       - if: env.OS == 'linux'
         name: Prepare Helium’s Linux toolchain
         run: |

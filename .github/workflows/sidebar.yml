@@ -56,6 +56,7 @@ jobs:
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
+          MACOS_RUNNER: ${{ vars.MACOS_RUNNER }}
         run: |
           lock=.github/helium.lock.json
           git merge-base --is-ancestor "$(jq -er '.helium.commit' "$lock")" HEAD
@@ -73,7 +74,7 @@ jobs:
           fi
           builds=$(jq -c --arg assets "$assets" '[
             (.["helium-linux"] | {os: "linux", arch: "x86_64", platform: .commit, file: "helium-\(.tag)-x86_64_linux.tar.xz"}),
-            (.["helium-macos"] | {os: "macos", arch: "arm64", platform: .commit, file: "helium_\(.tag)_arm64-macos.zip"})
+            (.["helium-macos"] | select($ENV.MACOS_RUNNER != "") | {os: "macos", arch: "arm64", platform: .commit, file: "helium_\(.tag)_arm64-macos.zip"})
             | select(.file | IN($assets | split("\n")[]) | not)
           ]' "$lock")
           {
